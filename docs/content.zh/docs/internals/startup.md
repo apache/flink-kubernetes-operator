@@ -32,7 +32,7 @@ This page traces how the operator starts, in two stages. First the Helm chart ma
 
 Before the operator's Java code runs, the chart materializes the operator on the cluster:
 
- - `crds/*` are applied first (before any template renders), registering the four Flink CRDs on the API server.
+ - `crds/*` are applied first (before any template renders), registering the five Flink CRDs on the API server.
  - Helm merges `values.yaml` with any user overrides from `custom-values.yaml`, and `_helpers.tpl` produces the names and labels used across templates.
  - `controller/configmap.yaml` creates the `flink-operator-config` ConfigMap. `rbac/*` and `flink/*` create two RBAC sets, one for the operator itself and one for the managed Flink JM/TM pods. `webhook/*` plus `cert-manager/*` create the admission Service, Secret, webhook configurations, Issuer, and Certificate when the webhook is enabled. `controller/deployment.yaml` produces the `flink-kubernetes-operator` Deployment.
  - Kubernetes reconciles the Deployment into a Pod with an operator container (plus a webhook sidecar when enabled). The operator container runs `docker-entrypoint.sh`, which preloads jemalloc and `exec`s the JVM with the assembled classpath.
@@ -52,6 +52,7 @@ helm install -f custom-values.yaml  flink-kubernetes-operator  helm/flink-kubern
    ║   crds/*.yml ─► CRDs registered with API server:                                     ║
    ║          │        flinkdeployments,                                                  ║
    ║          │        flinksessionjobs,                                                  ║
+   ║          │        flinkminiclusters,                                                 ║
    ║          │        flinkstatesnapshots,                                               ║
    ║          │        flinkbluegreendeployments                                          ║
    ╚══════════════════════════════════════════════════════════════════════════════════════╝
