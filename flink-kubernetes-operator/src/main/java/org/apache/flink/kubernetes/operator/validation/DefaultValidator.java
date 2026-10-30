@@ -21,6 +21,7 @@ import org.apache.flink.annotation.VisibleForTesting;
 import org.apache.flink.autoscaler.config.AutoScalerOptions;
 import org.apache.flink.autoscaler.validation.AutoscalerValidator;
 import org.apache.flink.configuration.CheckpointingOptions;
+import org.apache.flink.configuration.ConfigOption;
 import org.apache.flink.configuration.Configuration;
 import org.apache.flink.configuration.HighAvailabilityOptions;
 import org.apache.flink.configuration.JobManagerOptions;
@@ -45,6 +46,7 @@ import org.apache.flink.kubernetes.operator.api.spec.TaskManagerSpec;
 import org.apache.flink.kubernetes.operator.api.spec.UpgradeMode;
 import org.apache.flink.kubernetes.operator.api.status.FlinkStateSnapshotStatus;
 import org.apache.flink.kubernetes.operator.api.validation.FlinkResourceValidator;
+import org.apache.flink.kubernetes.operator.config.FlinkConfigBuilder;
 import org.apache.flink.kubernetes.operator.config.FlinkConfigManager;
 import org.apache.flink.kubernetes.operator.config.KubernetesOperatorConfigOptions;
 import org.apache.flink.kubernetes.operator.exception.ReconciliationException;
@@ -71,6 +73,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.Consumer;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -364,43 +367,34 @@ public class DefaultValidator implements FlinkResourceValidator {
 
     private Optional<String> validateJmSpec(JobManagerSpec jmSpec, Map<String, String> confMap) {
         if (jmSpec == null) {
-            return validateJmMemoryConfig(null, confMap);
+            return validateJmMemoryConfig(null, null, confMap);
         }
 
         return firstPresent(
                         validateResources("JobManager", jmSpec.getResource()),
                         validateResourceRequirements("JobManager", jmSpec.getResources()),
                         validateJmReplicas(jmSpec.getReplicas(), confMap))
-                .or(() -> validateJmMemoryConfig(jmSpec, confMap));
+                .or(
+                        () ->
+                                validateJmMemoryConfig(
+                                        jmSpec.getResources(), jmSpec.getResource(), confMap));
     }
 
-    private Optional<String> validateJmMemoryConfig(
-            @Nullable JobManagerSpec jmSpec, Map<String, String> confMap) {
-        final String processMemory =
-                jmSpec == null
-                        ? null
-                        : ResourceConfigUtils.getProcessMemory(
-                                jmSpec.getResources(), jmSpec.getResource());
-        final Configuration conf = Configuration.fromMap(confMap);
-        if (processMemory != null) {
-            conf.setString(JobManagerOptions.TOTAL_PROCESS_MEMORY.key(), processMemory);
-        }
-        try {
-            // As on deploy, the legacy heap option is ignored once the spec sets the memory.
-            JobManagerProcessUtils.processSpecFromConfigWithNewOptionToInterpretLegacyHeap(
-                    conf,
-                    processMemory == null
-                            ? JobManagerOptions.JVM_HEAP_MEMORY
-                            : JobManagerOptions.TOTAL_PROCESS_MEMORY);
-            return Optional.empty();
-        } catch (Exception e) {
-            if (processMemory != null) {
-                return Optional.of(e.getMessage());
-            }
-            return Optional.of(
-                    "JobManager resource memory must be defined using `spec.jobManager.resource.memory`"
-                            + " or `spec.jobManager.resources.requests.memory`");
-        }
+    private static Optional<String> validateJmMemoryConfig(
+            @Nullable ResourceRequirements resources,
+            @Nullable Resource resource,
+            Map<String, String> confMap) {
+        return validateMemoryConfig(
+                "JobManager",
+                "spec.jobManager",
+                JobManagerOptions.TOTAL_PROCESS_MEMORY,
+                resources,
+                resource,
+                confMap,
+                conf ->
+                        JobManagerProcessUtils
+                                .processSpecFromConfigWithNewOptionToInterpretLegacyHeap(
+                                        conf, JobManagerOptions.TOTAL_PROCESS_MEMORY));
     }
 
     private Optional<String> validateJmReplicas(int replicas, Map<String, String> confMap) {
@@ -417,37 +411,76 @@ public class DefaultValidator implements FlinkResourceValidator {
 
     private Optional<String> validateTmSpec(TaskManagerSpec tmSpec, Map<String, String> confMap) {
         if (tmSpec == null) {
-            return validateTmMemoryConfig(null, confMap);
+            return validateTmMemoryConfig(null, null, confMap);
         }
 
         return firstPresent(
                         validateResources("TaskManager", tmSpec.getResource()),
                         validateResourceRequirements("TaskManager", tmSpec.getResources()),
                         validateTmReplicas(tmSpec))
-                .or(() -> validateTmMemoryConfig(tmSpec, confMap));
+                .or(
+                        () ->
+                                validateTmMemoryConfig(
+                                        tmSpec.getResources(), tmSpec.getResource(), confMap));
     }
 
-    private Optional<String> validateTmMemoryConfig(
-            @Nullable TaskManagerSpec tmSpec, Map<String, String> confMap) {
-        final String processMemory =
-                tmSpec == null
-                        ? null
-                        : ResourceConfigUtils.getProcessMemory(
-                                tmSpec.getResources(), tmSpec.getResource());
+    private static Optional<String> validateTmMemoryConfig(
+            @Nullable ResourceRequirements resources,
+            @Nullable Resource resource,
+            Map<String, String> confMap) {
+        return validateMemoryConfig(
+                "TaskManager",
+                "spec.taskManager",
+                TaskManagerOptions.TOTAL_PROCESS_MEMORY,
+                resources,
+                resource,
+                confMap,
+                conf ->
+                        TaskExecutorProcessUtils.processSpecFromConfig(
+                                TaskExecutorProcessUtils
+                                        .getConfigurationMapLegacyTaskManagerHeapSizeToConfigOption(
+                                                conf, TaskManagerOptions.TOTAL_PROCESS_MEMORY)));
+    }
+
+    /**
+     * Checks that the memory configuration deploys, with the spec's memory set as the total process
+     * memory as {@link FlinkConfigBuilder} does. {@code deployCheck} must interpret the
+     * configuration as {@code AbstractContainerizedClusterClientFactory#getClusterSpecification}
+     * does on deploy, including the legacy heap options.
+     */
+    private static Optional<String> validateMemoryConfig(
+            String component,
+            String specPath,
+            ConfigOption<MemorySize> processMemoryOption,
+            @Nullable ResourceRequirements resources,
+            @Nullable Resource resource,
+            Map<String, String> confMap,
+            Consumer<Configuration> deployCheck) {
+        final String processMemory = ResourceConfigUtils.getProcessMemory(resources, resource);
         final Configuration conf = Configuration.fromMap(confMap);
         if (processMemory != null) {
-            conf.setString(TaskManagerOptions.TOTAL_PROCESS_MEMORY.key(), processMemory);
+            conf.setString(processMemoryOption.key(), processMemory);
         }
         try {
-            TaskExecutorProcessUtils.processSpecFromConfig(conf);
+            deployCheck.accept(conf);
             return Optional.empty();
         } catch (Exception e) {
-            if (processMemory != null) {
-                return Optional.of(e.getMessage());
+            if (processMemory == null) {
+                return Optional.of(
+                        String.format(
+                                "%s memory is not set in `%s.resources.requests.memory` or"
+                                        + " `%s.resource.memory`, and flinkConfiguration does"
+                                        + " not define a valid one: %s",
+                                component, specPath, specPath, e.getMessage()));
             }
+            final String memoryField =
+                    ResourceConfigUtils.hasResourceRequirements(resources)
+                            ? "resources"
+                            : "resource";
             return Optional.of(
-                    "TaskManager resource memory must be defined using `spec.taskManager.resource.memory`"
-                            + " or `spec.taskManager.resources.requests.memory`");
+                    String.format(
+                            "%s (%s is set from %s.%s)",
+                            e.getMessage(), processMemoryOption.key(), specPath, memoryField));
         }
     }
 
