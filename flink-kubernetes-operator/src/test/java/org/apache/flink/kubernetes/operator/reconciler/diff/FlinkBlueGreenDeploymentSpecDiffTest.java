@@ -119,6 +119,36 @@ public class FlinkBlueGreenDeploymentSpecDiffTest {
     }
 
     @Test
+    public void testPatchChildForTemplateLabelDifference() {
+        FlinkBlueGreenDeploymentSpec spec1 = createBasicSpec();
+        FlinkBlueGreenDeploymentSpec spec2 = createBasicSpec();
+
+        // The template labels are copied to the child, so a change to them must reach it
+        ObjectMeta metadata = new ObjectMeta();
+        metadata.setLabels(Map.of("team", "a"));
+        spec2.getTemplate().setMetadata(metadata);
+
+        assertEquals(
+                BlueGreenDiffType.PATCH_CHILD,
+                new FlinkBlueGreenDeploymentSpecDiff(DEPLOYMENT_MODE, spec1, spec2).compare());
+        assertEquals(
+                BlueGreenDiffType.PATCH_CHILD,
+                new FlinkBlueGreenDeploymentSpecDiff(DEPLOYMENT_MODE, spec2, spec1).compare());
+
+        // Metadata without labels equals no metadata, and equal labels are not a difference
+        spec1.getTemplate().setMetadata(new ObjectMeta());
+        spec2.getTemplate().setMetadata(null);
+        assertEquals(
+                BlueGreenDiffType.IGNORE,
+                new FlinkBlueGreenDeploymentSpecDiff(DEPLOYMENT_MODE, spec1, spec2).compare());
+        spec1.getTemplate().getMetadata().setLabels(Map.of("team", "a"));
+        spec2.getTemplate().setMetadata(metadata);
+        assertEquals(
+                BlueGreenDiffType.IGNORE,
+                new FlinkBlueGreenDeploymentSpecDiff(DEPLOYMENT_MODE, spec1, spec2).compare());
+    }
+
+    @Test
     public void testIgnoreForConfigurationDifference() {
         FlinkBlueGreenDeploymentSpec spec1 = createBasicSpec();
         FlinkBlueGreenDeploymentSpec spec2 = createBasicSpec();

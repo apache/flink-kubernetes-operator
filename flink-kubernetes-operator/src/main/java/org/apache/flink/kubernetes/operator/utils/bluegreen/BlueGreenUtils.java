@@ -44,6 +44,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.time.Instant;
+import java.util.HashMap;
 import java.util.Map;
 import java.util.Optional;
 
@@ -379,9 +380,24 @@ public class BlueGreenUtils {
         // Deployment metadata
         ObjectMeta flinkDeploymentMeta = getDependentObjectMeta(context.getBgDeployment());
         flinkDeploymentMeta.setName(childDeploymentName);
-        flinkDeploymentMeta.setLabels(
-                Map.of(BlueGreenDeploymentType.LABEL_KEY, blueGreenDeploymentType.toString()));
+        flinkDeploymentMeta.setLabels(childLabels(context, blueGreenDeploymentType));
         flinkDeployment.setMetadata(flinkDeploymentMeta);
         return flinkDeployment;
+    }
+
+    /**
+     * Builds the child labels: the parent's labels, then the labels of {@code
+     * spec.template.metadata}, which win over the parent's, then the Blue/Green type marker.
+     */
+    private static Map<String, String> childLabels(
+            BlueGreenContext context, BlueGreenDeploymentType blueGreenDeploymentType) {
+        Map<String, String> labels = new HashMap<>();
+        Optional.ofNullable(context.getBgDeployment().getMetadata().getLabels())
+                .ifPresent(labels::putAll);
+        Optional.ofNullable(context.getBgDeployment().getSpec().getTemplate().getMetadata())
+                .map(ObjectMeta::getLabels)
+                .ifPresent(labels::putAll);
+        labels.put(BlueGreenDeploymentType.LABEL_KEY, blueGreenDeploymentType.toString());
+        return labels;
     }
 }

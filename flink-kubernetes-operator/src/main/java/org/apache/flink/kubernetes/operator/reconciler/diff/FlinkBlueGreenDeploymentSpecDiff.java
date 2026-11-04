@@ -25,7 +25,11 @@ import org.apache.flink.kubernetes.operator.api.spec.FlinkDeploymentSpec;
 import org.apache.flink.kubernetes.operator.api.spec.JobState;
 import org.apache.flink.kubernetes.operator.api.spec.KubernetesDeploymentMode;
 
+import io.fabric8.kubernetes.api.model.ObjectMeta;
 import lombok.NonNull;
+
+import java.util.Map;
+import java.util.Optional;
 
 /**
  * Diff class for comparing FlinkBlueGreenDeploymentSpec objects. Provides specialized comparison
@@ -52,7 +56,8 @@ public class FlinkBlueGreenDeploymentSpecDiff {
 
     /**
      * Compares the Blue/Green deployment specs and returns the appropriate diff type. The
-     * comparison focuses solely on the nested FlinkDeploymentSpec differences.
+     * comparison focuses on the nested FlinkDeploymentSpec differences, plus the template labels,
+     * which are copied to the child.
      *
      * @return BlueGreenDiffType indicating the type of difference found
      */
@@ -88,9 +93,12 @@ public class FlinkBlueGreenDeploymentSpecDiff {
             return BlueGreenDiffType.SAVEPOINT_REDEPLOY;
         }
 
-        // Case 2: FlinkDeploymentSpecs are identical
+        // Case 2: FlinkDeploymentSpecs are identical. The template labels are copied to the
+        // child, so a change to them alone still has to be patched into it
         if (leftSpec.equals(rightSpec)) {
-            return BlueGreenDiffType.IGNORE;
+            return templateLabels(left).equals(templateLabels(right))
+                    ? BlueGreenDiffType.IGNORE
+                    : BlueGreenDiffType.PATCH_CHILD;
         }
 
         // Case 3: ReflectiveDiffBuilder returns IGNORE
@@ -100,6 +108,13 @@ public class FlinkBlueGreenDeploymentSpecDiff {
             // Case 4: ReflectiveDiffBuilder returns anything else map it to TRANSITION
             return BlueGreenDiffType.TRANSITION;
         }
+    }
+
+    /** Gets the labels of the template metadata, empty if there are none. */
+    private static Map<String, String> templateLabels(FlinkBlueGreenDeploymentSpec spec) {
+        return Optional.ofNullable(spec.getTemplate().getMetadata())
+                .map(ObjectMeta::getLabels)
+                .orElse(Map.of());
     }
 
     /**

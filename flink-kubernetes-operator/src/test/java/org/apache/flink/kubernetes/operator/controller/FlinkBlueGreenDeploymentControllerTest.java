@@ -25,6 +25,7 @@ import org.apache.flink.kubernetes.operator.TestUtils;
 import org.apache.flink.kubernetes.operator.TestingFlinkService;
 import org.apache.flink.kubernetes.operator.api.FlinkBlueGreenDeployment;
 import org.apache.flink.kubernetes.operator.api.FlinkDeployment;
+import org.apache.flink.kubernetes.operator.api.bluegreen.BlueGreenDeploymentType;
 import org.apache.flink.kubernetes.operator.api.spec.ConfigObjectNode;
 import org.apache.flink.kubernetes.operator.api.spec.FlinkBlueGreenDeploymentSpec;
 import org.apache.flink.kubernetes.operator.api.spec.FlinkDeploymentSpec;
@@ -149,6 +150,92 @@ public class FlinkBlueGreenDeploymentControllerTest {
                         initialSavepointPath,
                         UpgradeMode.STATELESS);
         executeBasicDeployment(flinkVersion, blueGreenDeployment, true, initialSavepointPath);
+    }
+
+    @ParameterizedTest
+    @MethodSource("org.apache.flink.kubernetes.operator.TestUtils#flinkVersions")
+    public void verifyChildInheritsParentLabels(FlinkVersion flinkVersion) throws Exception {
+        var blueGreenDeployment =
+                buildSessionCluster(
+                        TEST_DEPLOYMENT_NAME,
+                        TEST_NAMESPACE,
+                        flinkVersion,
+                        null,
+                        UpgradeMode.STATELESS);
+        blueGreenDeployment.getMetadata().setLabels(Map.of("team", "a", "environment", "test"));
+
+        executeBasicDeployment(flinkVersion, blueGreenDeployment, false, null);
+
+        var childLabels = getFlinkDeployments().get(0).getMetadata().getLabels();
+        assertEquals("a", childLabels.get("team"));
+        assertEquals("test", childLabels.get("environment"));
+        assertEquals(
+                BlueGreenDeploymentType.BLUE.toString(),
+                childLabels.get(BlueGreenDeploymentType.LABEL_KEY));
+    }
+
+    @ParameterizedTest
+    @MethodSource("org.apache.flink.kubernetes.operator.TestUtils#flinkVersions")
+    public void verifyTemplateLabelChangeIsPatchedIntoTheChild(FlinkVersion flinkVersion)
+            throws Exception {
+        var rs = setupActiveBlueDeployment(flinkVersion);
+        var childUid = getFlinkDeployments().get(0).getMetadata().getUid();
+
+        rs.deployment
+                .getSpec()
+                .getTemplate()
+                .setMetadata(new ObjectMetaBuilder().withLabels(Map.of("tier", "a")).build());
+        kubernetesClient.resource(rs.deployment).createOrReplace();
+
+        var result = reconcileAndVerifyPatchBehavior(rs);
+
+        var flinkDeployments = getFlinkDeployments();
+        assertEquals(1, flinkDeployments.size());
+        var child = flinkDeployments.get(0);
+        assertEquals(childUid, child.getMetadata().getUid());
+        assertEquals("a", child.getMetadata().getLabels().get("tier"));
+        assertEquals(
+                BlueGreenDeploymentType.BLUE.toString(),
+                child.getMetadata().getLabels().get(BlueGreenDeploymentType.LABEL_KEY));
+        assertFinalized(
+                result.minReconciliationTs, result.rs, FlinkBlueGreenDeploymentState.ACTIVE_BLUE);
+    }
+
+    @ParameterizedTest
+    @MethodSource("org.apache.flink.kubernetes.operator.TestUtils#flinkVersions")
+    public void verifyChildGetsTemplateLabels(FlinkVersion flinkVersion) throws Exception {
+        var blueGreenDeployment =
+                buildSessionCluster(
+                        TEST_DEPLOYMENT_NAME,
+                        TEST_NAMESPACE,
+                        flinkVersion,
+                        null,
+                        UpgradeMode.STATELESS);
+        blueGreenDeployment.getMetadata().setLabels(Map.of("team", "a", "environment", "test"));
+        blueGreenDeployment
+                .getSpec()
+                .getTemplate()
+                .setMetadata(
+                        new ObjectMetaBuilder()
+                                .withLabels(
+                                        Map.of(
+                                                "environment",
+                                                "child",
+                                                "tier",
+                                                "streaming",
+                                                BlueGreenDeploymentType.LABEL_KEY,
+                                                "ignored"))
+                                .build());
+
+        executeBasicDeployment(flinkVersion, blueGreenDeployment, false, null);
+
+        var childLabels = getFlinkDeployments().get(0).getMetadata().getLabels();
+        assertEquals("a", childLabels.get("team"));
+        assertEquals("streaming", childLabels.get("tier"));
+        assertEquals("child", childLabels.get("environment"));
+        assertEquals(
+                BlueGreenDeploymentType.BLUE.toString(),
+                childLabels.get(BlueGreenDeploymentType.LABEL_KEY));
     }
 
     @ParameterizedTest
