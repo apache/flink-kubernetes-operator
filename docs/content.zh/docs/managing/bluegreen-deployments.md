@@ -141,6 +141,8 @@ Changes that arrive while a transition is already running are applied to the inc
 
 The resource materializes as up to two child `FlinkDeployment` resources named `<name>-blue` and `<name>-green`, each a complete Flink cluster with the standard object tree shown in the [Deployment Overview]({{< ref "docs/deployment/overview" >}}). In steady state only the active child exists, during transitions both do. The children are owned by the blue/green resource, so deleting it removes both together with everything below them. They are managed entirely by the controller and should not be edited directly, manual changes are overwritten when the controller next reconciles the template.
 
+Each child carries the labels of the blue/green resource and the labels set under `spec.template.metadata.labels`, which take precedence when both define the same key. This lets an operator scoped by `kubernetes.operator.label.selector` reconcile the children of the resources it reconciles. A change to `spec.template.metadata.labels` is patched into the running child in place, without a transition. A change to the labels of the blue/green resource itself is not a spec change, so it reaches the child only with the next transition or in-place spec change.
+
 For reaching the Flink Web UI and REST API there are two ingress layers, both created only while the operator manages ingress resources (`kubernetes.operator.ingress.manage`, enabled by default):
 
 - An ingress defined at the top level of the spec (`spec.ingress`) is owned by the blue/green resource and always routes to the REST service of the currently active deployment.
