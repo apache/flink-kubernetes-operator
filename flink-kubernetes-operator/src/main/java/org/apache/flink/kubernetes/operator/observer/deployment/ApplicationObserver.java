@@ -56,7 +56,7 @@ public class ApplicationObserver extends AbstractFlinkDeploymentObserver {
             observeStateSize(ctx);
             if (observeConfig.get(OPERATOR_CLUSTER_HEALTH_CHECK_ENABLED)
                     && !ReconciliationUtils.isJobInTerminalState(ctx.getResource().getStatus())) {
-                clusterHealthObserver.observe(ctx);
+                clusterHealthObserver.observe(ctx, ctx.getResource().getStatus().getClusterInfo());
             }
         }
     }
