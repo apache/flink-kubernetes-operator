@@ -34,13 +34,13 @@ For the job-carrying resources, every reconcile pass moves through the same logi
 
 ## Reconcile Pass
 
-The Java Operator SDK (JOSDK) requires one controller per resource type, and the operator registers four:
+The Java Operator SDK (JOSDK) requires one controller per resource type, and the operator registers five:
 
-| Resource                             | Controller                                                                                                                         |
-|--------------------------------------|------------------------------------------------------------------------------------------------------------------------------------|
-| `FlinkDeployment`, `FlinkSessionJob` | The validate, observe, reconcile pipeline this page walks                                                                          |
-| `FlinkStateSnapshot`                 | The same pipeline in [trigger-and-observe form](#snapshot-reconciliation), registered only when its CRD is installed               |
-| `FlinkBlueGreenDeployment`           | A state machine orchestrating two child `FlinkDeployment` resources, covered under [Blue/Green Controller](#blue-green-controller) |
+| Resource                                                 | Controller                                                                                                                         |
+|----------------------------------------------------------|------------------------------------------------------------------------------------------------------------------------------------|
+| `FlinkDeployment`, `FlinkSessionJob`, `FlinkMiniCluster` | The validate, observe, reconcile pipeline this page walks                                                                          |
+| `FlinkStateSnapshot`                                     | The same pipeline in [trigger-and-observe form](#snapshot-reconciliation), registered only when its CRD is installed               |
+| `FlinkBlueGreenDeployment`                               | A state machine orchestrating two child `FlinkDeployment` resources, covered under [Blue/Green Controller](#blue-green-controller) |
 
 A pass over a job-carrying resource, end to end:
 
@@ -66,7 +66,7 @@ A reconcile pass for a resource is triggered when:
 
 Physically every trigger funnels through the same path: the event source hands the event to the JOSDK event processor, which tracks per-resource state and dispatches the pass onto the reconciliation pool. The steady-state latency from event to running reconcile is typically tens of milliseconds.
 
-The pool is bounded and shared across all four controllers, sized by `kubernetes.operator.reconcile.parallelism` (50 threads by default, -1 for unbounded). Within a single resource only one pass is ever in flight: events arriving mid-pass are folded into a single follow-up pass, while different resources reconcile in parallel up to the pool size.
+The pool is bounded and shared across all five controllers, sized by `kubernetes.operator.reconcile.parallelism` (50 threads by default, -1 for unbounded). Within a single resource only one pass is ever in flight: events arriving mid-pass are folded into a single follow-up pass, while different resources reconcile in parallel up to the pool size.
 
 ## Observers
 
