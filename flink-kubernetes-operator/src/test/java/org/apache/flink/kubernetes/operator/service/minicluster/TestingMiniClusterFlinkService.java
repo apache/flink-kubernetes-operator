@@ -80,6 +80,8 @@ public class TestingMiniClusterFlinkService extends MiniClusterFlinkService {
     /** Thrown when the job status is requested, to simulate the REST API being unreachable. */
     @Setter @Nullable private Exception jobStatusException;
 
+    @Setter private boolean deleteClusterFailure;
+
     @Getter private int deployCount = 0;
 
     @Getter private int deleteCount = 0;
@@ -163,6 +165,9 @@ public class TestingMiniClusterFlinkService extends MiniClusterFlinkService {
             String clusterId,
             Configuration conf,
             DeletionPropagation deletionPropagation) {
+        if (deleteClusterFailure) {
+            throw new RuntimeException("Simulated cluster resource cleanup failure");
+        }
         super.deleteClusterInternal(namespace, clusterId, conf, deletionPropagation);
         delegate.listJobs().clear();
         deleteCount++;

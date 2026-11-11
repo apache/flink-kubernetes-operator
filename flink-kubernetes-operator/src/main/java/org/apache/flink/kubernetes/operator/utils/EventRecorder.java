@@ -22,6 +22,7 @@ import org.apache.flink.annotation.VisibleForTesting;
 import org.apache.flink.configuration.Configuration;
 import org.apache.flink.kubernetes.operator.api.AbstractFlinkResource;
 import org.apache.flink.kubernetes.operator.api.FlinkDeployment;
+import org.apache.flink.kubernetes.operator.api.FlinkSessionJob;
 import org.apache.flink.kubernetes.operator.api.FlinkStateSnapshot;
 import org.apache.flink.kubernetes.operator.api.listener.FlinkResourceListener;
 import org.apache.flink.kubernetes.operator.config.KubernetesOperatorConfigOptions;
@@ -350,7 +351,7 @@ public class EventRecorder {
                             listener -> {
                                 if (resource instanceof FlinkDeployment) {
                                     listener.onDeploymentEvent(ctx);
-                                } else {
+                                } else if (resource instanceof FlinkSessionJob) {
                                     listener.onSessionJobEvent(ctx);
                                 }
                             });
