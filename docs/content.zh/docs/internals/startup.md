@@ -212,14 +212,15 @@ Every controller pairs a primary informer with a set of secondaries:
 - The primary informer watches the controller's own resource kind. It feeds the reconcile triggers, and its cache is what resource reads are served from.
 - Secondary informers watch related resources, and each carries a secondary-to-primary mapping. Every add, update, and delete on a secondary triggers a reconciliation of each primary it maps to, so the owning resource reacts to its dependents without polling them.
 
-| Controller                           | Secondary                                                                  | Mapped Back By                                                                            |
-|--------------------------------------|----------------------------------------------------------------------------|-------------------------------------------------------------------------------------------|
-| `FlinkDeployment`                    | The JobManager Deployment and the Ingress                                  | Their labels, carrying the owning resource's name                                         |
-| `FlinkDeployment`                    | `FlinkSessionJob` resources                                                | An index on `spec.deploymentName`, a job change re-reconciles its session cluster         |
-| `FlinkSessionJob`                    | The parent `FlinkDeployment`                                               | The reverse of the same index, a cluster change re-reconciles every job running on it     |
-| `FlinkDeployment`, `FlinkSessionJob` | `FlinkStateSnapshot` resources                                             | `spec.jobReference`, a snapshot change re-reconciles the job it captures                  |
-| `FlinkStateSnapshot`                 | The referenced `FlinkDeployment`, `FlinkSessionJob`, or `FlinkMiniCluster` | An index on `spec.jobReference`, a job change re-reconciles every snapshot referencing it |
-| `FlinkBlueGreenDeployment`           | The child deployments and the active Ingress                               | Kubernetes owner references                                                               |
+| Controller                                               | Secondary                                                                  | Mapped Back By                                                                                      |
+|----------------------------------------------------------|----------------------------------------------------------------------------|-----------------------------------------------------------------------------------------------------|
+| `FlinkDeployment`                                        | The JobManager Deployment and the Ingress                                  | Their labels, carrying the owning resource's name                                                   |
+| `FlinkDeployment`                                        | `FlinkSessionJob` resources                                                | An index on `spec.deploymentName`, a job change re-reconciles its session cluster                   |
+| `FlinkSessionJob`                                        | The parent `FlinkDeployment`                                               | The reverse of the same index, a cluster change re-reconciles every job running on it               |
+| `FlinkMiniCluster`                                       | The MiniCluster Deployment and the Ingress                                 | Selected by their `component` label, mapped back by their owner reference to the `FlinkMiniCluster` |
+| `FlinkDeployment`, `FlinkSessionJob`, `FlinkMiniCluster` | `FlinkStateSnapshot` resources                                             | `spec.jobReference`, a snapshot change re-reconciles the job it captures                            |
+| `FlinkStateSnapshot`                                     | The referenced `FlinkDeployment`, `FlinkSessionJob`, or `FlinkMiniCluster` | An index on `spec.jobReference`, a job change re-reconciles every snapshot referencing it           |
+| `FlinkBlueGreenDeployment`                               | The child deployments and the active Ingress                               | Kubernetes owner references                                                                         |
 
 ### Threads and Timing
 
@@ -258,6 +259,11 @@ An event travels one path from the API server to a reconciliation, and every con
 │              ├─► FlinkSessionJob Informer ─────────┤   event processor           │  └─────────────────────────┘
 │              ├─► FlinkMiniCluster Informer ────────┘                             │
 │              │                                                                   │
+│              ├─► FlinkMiniCluster Informer ────────┐                             │
+│              ├─► MiniCluster Deployment Informer ──┤                             │
+│              ├─► Ingress Informer ─────────────────┼─► FlinkMiniCluster ─────────┤
+│              ├─► FlinkStateSnapshot Informer ──────┘   event processor           │
+│              │                                                                   │
 │              ├─► FlinkBlueGreenDeployment Informer ┐                             │
 │              ├─► FlinkDeployment Informer ─────────┼─► FlinkBlueGreenDeployment ─┘
 │              ├─► Ingress Informer ─────────────────┘   event processor
@@ -266,13 +272,13 @@ An event travels one path from the API server to a reconciliation, and every con
 
 Each arrow is a non-blocking handoff: a serial stage passes the event on and immediately turns to the next one, so it orders the handoffs without pacing execution. Reconciliations handed over one after another still run at the same time once pool threads pick them up.
 
-The event processor is bookkeeping rather than a pool: each controller has one, fed by all of its informers and timers, and it runs on whichever thread calls into it, the dispatch thread when an event arrives, a timer thread when a retry or the reconcile interval fires, and the finishing pool thread when a folded event needs a follow-up. That is why the pool table above has no row for it, and the four processors all submit into the one shared pool.
+The event processor is bookkeeping rather than a pool: each controller has one, fed by all of its informers and timers, and it runs on whichever thread calls into it, the dispatch thread when an event arrives, a timer thread when a retry or the reconcile interval fires, and the finishing pool thread when a folded event needs a follow-up. That is why the pool table above has no row for it, and the five processors all submit into the one shared pool.
 
 These threads draw a clear line between what is parallel and what is serialized:
 
 | Work                                   | Runs                                                                                          |
 |----------------------------------------|-----------------------------------------------------------------------------------------------|
-| Reconciliations of different resources | In parallel, up to the thread count of the shared pool, all four controllers included         |
+| Reconciliations of different resources | In parallel, up to the thread count of the shared pool, all five controllers included         |
 | Reconciliations of the same resource   | Strictly one at a time. Events arriving mid-reconciliation are folded into a single follow-up |
 | Event delivery within one informer     | Serially, in arrival order                                                                    |
 | Event delivery across informers        | Independently, in parallel                                                                    |

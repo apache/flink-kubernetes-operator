@@ -118,6 +118,7 @@ The operator project ships a wide variety of built-in examples showing how to us
 
 - Application, session, and session job submission
 - Checkpointing and HA configuration
+- Single-pod jobs with `FlinkMiniCluster`
 - Java, SQL, and Python Flink jobs
 - Ingress, logging, and metrics configuration
 - Advanced operator deployment techniques using Kustomize

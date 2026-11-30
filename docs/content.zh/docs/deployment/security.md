@@ -32,6 +32,11 @@ The Helm chart creates two separate service accounts, one for the operator itsel
 
 The chart's default roles cover everything the operator does out of the box, with one opt-in exception: the autoscaler's cluster capacity check (`kubernetes.operator.cluster.resource-view.refresh-interval`), described under [Scaling Execution Guards]({{< ref "docs/managing/autoscaler#scaling-execution-guards" >}}), simulates upcoming scale-ups against the cluster's free resources and needs three reads beyond the defaults. Listing the nodes is covered by the chart's optional `rbac.nodesRule.create`, while node usage (the `metrics.k8s.io` API) and the Cluster Autoscaler status ConfigMap in `kube-system` need rules added by the installation. Missing permissions never break scaling: the check disables itself with a warning in the operator log.
 
+Administrators should check what roles are granted to users when the Operator is upgraded. Roles that name resources explicitly, such as `flinkdeployments`, won't grant access to kinds added in a later release, such as `flinkminiclusters`. 
+Roles that use a wildcard on the `flink.apache.org` API group (`resources: ["*"]`) will grant permissions to new kinds as soon as the new CRD is installed.
+
+A custom [validator or mutator plugin]({{< ref "docs/deployment/plugins" >}}) that enforces policy on `FlinkDeployment` resources, such as allowed images, service accounts or configuration, won't check `FlinkMiniCluster` until the plugin implements `validateMiniCluster` and `mutateMiniCluster`. Update such plugins before granting users access to `flinkminiclusters`.
+
 ## Pod Security
 
 The operator pod runs as a non-root user by default, the chart's `podSecurityContext` sets `runAsUser: 9999` and `runAsGroup: 9999`. Further hardening, such as read-only root filesystems or dropped capabilities, is applied through the `operatorSecurityContext` and `webhookSecurityContext` values, listed with the other parameters under [Installation]({{< ref "docs/deployment/helm/installation" >}}). The Flink cluster pods carry their own security settings, defined per resource through the [Pod Template]({{< ref "docs/custom-resource/pod-template" >}}).
