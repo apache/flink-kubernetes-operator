@@ -856,7 +856,7 @@ public class KubernetesOperatorConfigOptions {
                     .withDescription(
                             "Maximum number of exception-related Kubernetes events emitted per reconciliation cycle.");
 
-    @Documentation.Section(SECTION_ADVANCED)
+    @Documentation.Section(SECTION_ADVANCED_STARTUP)
     public static final ConfigOption<Map<String, String>> OPERATOR_EVENT_LABELS =
             operatorConfig("events.labels")
                     .mapType()
