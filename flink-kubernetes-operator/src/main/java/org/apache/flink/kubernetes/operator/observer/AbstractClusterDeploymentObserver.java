@@ -17,6 +17,7 @@
 
 package org.apache.flink.kubernetes.operator.observer;
 
+import org.apache.flink.api.common.JobID;
 import org.apache.flink.api.common.JobStatus;
 import org.apache.flink.kubernetes.operator.api.AbstractFlinkResource;
 import org.apache.flink.kubernetes.operator.api.spec.JobState;
@@ -25,6 +26,7 @@ import org.apache.flink.kubernetes.operator.controller.FlinkResourceContext;
 import org.apache.flink.kubernetes.operator.exception.DeploymentFailedException;
 import org.apache.flink.kubernetes.operator.exception.MissingJobManagerException;
 import org.apache.flink.kubernetes.operator.reconciler.ReconciliationUtils;
+import org.apache.flink.kubernetes.operator.service.AbstractFlinkService;
 import org.apache.flink.kubernetes.operator.utils.EventRecorder;
 import org.apache.flink.kubernetes.operator.utils.EventUtils;
 import org.apache.flink.kubernetes.operator.utils.FlinkUtils;
@@ -120,6 +122,24 @@ public abstract class AbstractClusterDeploymentObserver<CR extends AbstractFlink
             status.setKubernetesDeploymentStatus(JobManagerDeploymentStatus.READY);
         }
         observeClusterResources(ctx);
+    }
+
+    protected void observeStateSize(FlinkResourceContext<CR> ctx) {
+        var resource = ctx.getResource();
+        try {
+            ctx.getFlinkService()
+                    .getStateSize(
+                            ctx.getObserveConfig(),
+                            JobID.fromHexString(resource.getStatus().getJobStatus().getJobId()))
+                    .ifPresent(
+                            stateSize ->
+                                    getClusterInfo(resource)
+                                            .put(
+                                                    AbstractFlinkService.FIELD_NAME_STATE_SIZE,
+                                                    String.valueOf(stateSize)));
+        } catch (Exception e) {
+            logger.warn("Exception while fetching the state size", e);
+        }
     }
 
     protected void observeJmDeployment(FlinkResourceContext<CR> ctx) {
