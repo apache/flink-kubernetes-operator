@@ -131,10 +131,11 @@ function assert_available_slots() {
 function wait_for_jobmanager_running() {
     CLUSTER_ID=$1
     TIMEOUT=$2
+    local COMPONENT=${3:-jobmanager}
     retry_times 30 3 "kubectl get deploy/${CLUSTER_ID}" || exit 1
 
     kubectl wait --for=condition=Available --timeout=${TIMEOUT}s deploy/${CLUSTER_ID} || exit 1
-    jm_pod_name=$(get_jm_pod_name $CLUSTER_ID)
+    jm_pod_name=$(get_jm_pod_name $CLUSTER_ID $COMPONENT)
 
     echo "Waiting for jobmanager pod ${jm_pod_name} ready."
     kubectl wait --for=condition=Ready --timeout=${TIMEOUT}s pod/$jm_pod_name || exit 1
@@ -164,7 +165,8 @@ function get_operator_pod_name() {
 
 function get_jm_pod_name() {
     CLUSTER_ID=$1
-    jm_pod_name=$(kubectl get pods --selector="app=${CLUSTER_ID},component=jobmanager" -o jsonpath='{..metadata.name}')
+    local COMPONENT=${2:-jobmanager}
+    jm_pod_name=$(kubectl get pods --selector="app=${CLUSTER_ID},component=${COMPONENT}" -o jsonpath='{..metadata.name}')
     if [ "$(grep -c . <<<"${jm_pod_name}")" != 1 ]; then
       echo "Invalid job manager pod name: ${jm_pod_name}" >&2
       exit 1
