@@ -19,6 +19,7 @@ package org.apache.flink.autoscaler.utils;
 
 import org.apache.flink.annotation.VisibleForTesting;
 import org.apache.flink.api.common.JobStatus;
+import org.apache.flink.api.common.RuntimeExecutionMode;
 import org.apache.flink.runtime.client.JobStatusMessage;
 import org.apache.flink.runtime.execution.ExecutionState;
 import org.apache.flink.runtime.messages.webmonitor.JobDetails;
@@ -38,20 +39,24 @@ public class JobStatusUtils {
     public static List<JobStatusMessage> toJobStatusMessage(
             MultipleJobsDetails multipleJobsDetails) {
         return multipleJobsDetails.getJobs().stream()
-                .map(JobStatusUtils::toJobStatusMessage)
+                .map(details -> toJobStatusMessage(details, RuntimeExecutionMode.STREAMING))
                 .collect(Collectors.toList());
     }
 
-    public static JobStatusMessage toJobStatusMessage(JobDetails details) {
+    public static JobStatusMessage toJobStatusMessage(
+            JobDetails details, RuntimeExecutionMode runtimeMode) {
         return new JobStatusMessage(
                 details.getJobId(),
                 details.getJobName(),
-                getEffectiveStatus(details),
+                getEffectiveStatus(details, runtimeMode),
                 details.getStartTime());
     }
 
     @VisibleForTesting
-    static JobStatus getEffectiveStatus(JobDetails details) {
+    static JobStatus getEffectiveStatus(JobDetails details, RuntimeExecutionMode runtimeMode) {
+        if (runtimeMode == RuntimeExecutionMode.BATCH) {
+            return details.getStatus();
+        }
         int numRunning = details.getTasksPerState()[ExecutionState.RUNNING.ordinal()];
         int numFinished = details.getTasksPerState()[ExecutionState.FINISHED.ordinal()];
         boolean allRunningOrFinished = details.getNumTasks() == (numRunning + numFinished);

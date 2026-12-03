@@ -26,6 +26,7 @@ import org.apache.flink.autoscaler.utils.JobStatusUtils;
 import org.apache.flink.client.program.rest.RestClusterClient;
 import org.apache.flink.configuration.CheckpointingOptions;
 import org.apache.flink.configuration.Configuration;
+import org.apache.flink.configuration.ExecutionOptions;
 import org.apache.flink.configuration.MemorySize;
 import org.apache.flink.configuration.RestOptions;
 import org.apache.flink.configuration.SecurityOptions;
@@ -301,6 +302,7 @@ public abstract class AbstractFlinkService implements FlinkService {
     @Override
     public Optional<JobStatusMessage> getJobStatus(Configuration conf, JobID jobId)
             throws Exception {
+        var runtimeMode = conf.get(ExecutionOptions.RUNTIME_MODE);
         try (var clusterClient = getClusterClient(conf)) {
             return clusterClient
                     .sendRequest(
@@ -315,7 +317,10 @@ public abstract class AbstractFlinkService implements FlinkService {
                                 return mjd.getJobs().stream()
                                         .filter(jd -> jd.getJobId().equals(jobId))
                                         .findAny()
-                                        .map(JobStatusUtils::toJobStatusMessage);
+                                        .map(
+                                                jd ->
+                                                        JobStatusUtils.toJobStatusMessage(
+                                                                jd, runtimeMode));
                             })
                     .get(operatorConfig.getFlinkClientTimeout().toSeconds(), TimeUnit.SECONDS);
         }

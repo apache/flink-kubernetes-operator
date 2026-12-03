@@ -19,12 +19,14 @@
 package org.apache.flink.kubernetes.operator.service;
 
 import org.apache.flink.api.common.JobID;
+import org.apache.flink.api.common.RuntimeExecutionMode;
 import org.apache.flink.api.java.tuple.Tuple2;
 import org.apache.flink.api.java.tuple.Tuple3;
 import org.apache.flink.api.java.tuple.Tuple4;
 import org.apache.flink.client.program.rest.RestClusterClient;
 import org.apache.flink.configuration.CheckpointingOptions;
 import org.apache.flink.configuration.Configuration;
+import org.apache.flink.configuration.ExecutionOptions;
 import org.apache.flink.configuration.GlobalConfiguration;
 import org.apache.flink.configuration.MemorySize;
 import org.apache.flink.configuration.PipelineOptions;
@@ -53,9 +55,12 @@ import org.apache.flink.kubernetes.operator.reconciler.ReconciliationUtils;
 import org.apache.flink.runtime.checkpoint.CheckpointStatsStatus;
 import org.apache.flink.runtime.clusterframework.types.ResourceID;
 import org.apache.flink.runtime.clusterframework.types.ResourceProfile;
+import org.apache.flink.runtime.execution.ExecutionState;
 import org.apache.flink.runtime.highavailability.nonha.standalone.StandaloneClientHAServices;
 import org.apache.flink.runtime.instance.HardwareDescription;
 import org.apache.flink.runtime.messages.Acknowledge;
+import org.apache.flink.runtime.messages.webmonitor.JobDetails;
+import org.apache.flink.runtime.messages.webmonitor.MultipleJobsDetails;
 import org.apache.flink.runtime.rest.RestClient;
 import org.apache.flink.runtime.rest.handler.async.AsynchronousOperationResult;
 import org.apache.flink.runtime.rest.handler.async.TriggerResponse;
@@ -740,6 +745,30 @@ public class AbstractFlinkServiceTest {
         assertTrue(flinkService.haDeleted.isEmpty());
         assertTrue(flinkService.deleted.isEmpty());
         assertEquals(CANCELLING, jobStatus.getState());
+    }
+
+    @Test
+    public void getJobStatusReadsRuntimeModeFromConfigTest() throws Exception {
+        var testingClusterClient =
+                new TestingClusterClient<>(configuration, TestUtils.TEST_DEPLOYMENT_NAME);
+        var flinkService = new TestingService(testingClusterClient);
+        var jobId = new JobID();
+        var tasksPerState = new int[ExecutionState.values().length];
+        tasksPerState[ExecutionState.FINISHED.ordinal()] = 2;
+        tasksPerState[ExecutionState.RUNNING.ordinal()] = 1;
+        tasksPerState[ExecutionState.CREATED.ordinal()] = 1;
+        var jobDetailsWithCreatedTask =
+                new JobDetails(jobId, "batch-job", 0, -1, 0, RUNNING, 0, tasksPerState, 4);
+        testingClusterClient.setRequestProcessor(
+                (headers, parameters, request) ->
+                        CompletableFuture.completedFuture(
+                                new MultipleJobsDetails(List.of(jobDetailsWithCreatedTask))));
+
+        var batchConf = new Configuration(configuration);
+        batchConf.set(ExecutionOptions.RUNTIME_MODE, RuntimeExecutionMode.BATCH);
+
+        assertThat(flinkService.getJobStatus(batchConf, jobId).get().getJobState())
+                .isEqualTo(RUNNING);
     }
 
     @Test
