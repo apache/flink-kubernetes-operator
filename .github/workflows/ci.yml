@@ -269,6 +269,24 @@ jobs:
       flink-version: ${{ matrix.flink-version }}
       test: ${{ matrix.test }}
       mode: ${{ matrix.mode }}
+  e2e_minicluster:
+    name: MiniCluster tests
+    needs: e2e_smoke_test
+    strategy:
+      matrix:
+        flink-version:
+          - "v2_4"
+        test:
+          - test_minicluster_operations.sh
+          - test_minicluster_kubernetes_ha.sh
+          - test_minicluster_no_ha.sh
+          - test_minicluster_snapshot.sh
+          - test_minicluster_migration.sh
+    uses: ./.github/workflows/e2e.yaml
+    with:
+      java-version: 17
+      flink-version: ${{ matrix.flink-version }}
+      test: ${{ matrix.test }}
   e2e_logging:
     name: Logging framework tests
     needs: e2e_smoke_test
