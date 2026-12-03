@@ -38,6 +38,7 @@ spec:
       checkpoints.dir: file:///opt/flink/volume/flink-cp
       savepoints.dir: file:///opt/flink/volume/flink-sp
     kubernetes.operator.snapshot.resource.enabled: false
+    kubernetes.operator.savepoint.format.type: NATIVE
   serviceAccount: flink
   podTemplate:
     spec:
