@@ -63,6 +63,7 @@ Each highlight above is backed by a broader set of concrete features. The groups
 - **[Job Management]({{< ref "docs/managing/job-management" >}})**: starting, suspending, resuming, upgrading, and deleting jobs, with stateful and stateless upgrade modes, automatic restarts and recovery, and rollbacks for upgrades that fail to stabilize.
 - **[Snapshot Management]({{< ref "docs/managing/snapshot-management" >}})**: savepoints and checkpoints triggered and tracked declaratively through custom resources.
 - **[Blue/Green Deployments]({{< ref "docs/managing/bluegreen-deployments" >}})**: a second deployment brought up beside the running one and switched over only once healthy, keeping the stream uninterrupted.
+- **[MiniCluster Deployments]({{< ref "docs/managing/minicluster" >}})**: small jobs run in a single pod, with the JobManager and TaskManager in a single Java process, which can be moved to a full deployment through a savepoint if needed.
 - **[High Availability]({{< ref "docs/deployment/leader-election" >}})**: Flink's Kubernetes HA services with standby JobManagers for the jobs, and leader election for the operator itself.
 
 ### Autoscaling

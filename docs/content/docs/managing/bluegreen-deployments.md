@@ -192,3 +192,4 @@ The blue/green resource itself does not emit Kubernetes events, failures surface
 - During the overlap both jobs process and emit the same records, so delivery across the transition is at-least-once. The exactly-once guarantee is not enforced at this point.
 - The state handoff is currently always savepoint-based: `last-state` transitions also take a savepoint instead of reusing the latest checkpoint information.
 - Suspend requests are deferred while a transition is in progress.
+- The template is always a `FlinkDeployment`, so a `FlinkMiniCluster` can't be deployed as blue/green.
