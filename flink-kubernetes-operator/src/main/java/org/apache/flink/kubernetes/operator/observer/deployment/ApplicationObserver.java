@@ -17,7 +17,6 @@
 
 package org.apache.flink.kubernetes.operator.observer.deployment;
 
-import org.apache.flink.api.common.JobID;
 import org.apache.flink.kubernetes.operator.api.FlinkDeployment;
 import org.apache.flink.kubernetes.operator.api.status.FlinkDeploymentStatus;
 import org.apache.flink.kubernetes.operator.controller.FlinkResourceContext;
@@ -25,7 +24,6 @@ import org.apache.flink.kubernetes.operator.observer.ClusterHealthObserver;
 import org.apache.flink.kubernetes.operator.observer.JobStatusObserver;
 import org.apache.flink.kubernetes.operator.observer.SnapshotObserver;
 import org.apache.flink.kubernetes.operator.reconciler.ReconciliationUtils;
-import org.apache.flink.kubernetes.operator.service.AbstractFlinkService;
 import org.apache.flink.kubernetes.operator.utils.EventRecorder;
 
 import static org.apache.flink.kubernetes.operator.config.KubernetesOperatorConfigOptions.OPERATOR_CLUSTER_HEALTH_CHECK_ENABLED;
@@ -56,26 +54,8 @@ public class ApplicationObserver extends AbstractFlinkDeploymentObserver {
             observeStateSize(ctx);
             if (observeConfig.get(OPERATOR_CLUSTER_HEALTH_CHECK_ENABLED)
                     && !ReconciliationUtils.isJobInTerminalState(ctx.getResource().getStatus())) {
-                clusterHealthObserver.observe(ctx);
+                clusterHealthObserver.observe(ctx, ctx.getResource().getStatus().getClusterInfo());
             }
-        }
-    }
-
-    private void observeStateSize(FlinkResourceContext<FlinkDeployment> ctx) {
-        var status = ctx.getResource().getStatus();
-        try {
-            ctx.getFlinkService()
-                    .getStateSize(
-                            ctx.getObserveConfig(),
-                            JobID.fromHexString(status.getJobStatus().getJobId()))
-                    .ifPresent(
-                            stateSize ->
-                                    status.getClusterInfo()
-                                            .put(
-                                                    AbstractFlinkService.FIELD_NAME_STATE_SIZE,
-                                                    String.valueOf(stateSize)));
-        } catch (Exception e) {
-            logger.warn("Exception while fetching the state size", e);
         }
     }
 }
