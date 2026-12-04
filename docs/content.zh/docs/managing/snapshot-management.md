@@ -64,7 +64,7 @@ metadata:
 spec:
   backoffLimit: 1  # retry count, -1 for infinite, 0 for no retries (default: -1)
   jobReference:
-    kind: FlinkDeployment  # FlinkDeployment or FlinkSessionJob
+    kind: FlinkDeployment  # FlinkDeployment, FlinkSessionJob or FlinkMiniCluster
     name: example-deployment  # name of the resource
   savepoint:
     alreadyExists: false
@@ -123,7 +123,7 @@ For checkpoints, after the operator has confirmed a successful completion, it at
 
 ### Starting a Job from an Existing Snapshot
 
-A new `FlinkDeployment` or `FlinkSessionJob` starts from an existing snapshot by carrying its path in the job spec. Despite its savepoint-specific name, the field accepts the path of either snapshot type:
+A new `FlinkDeployment`, `FlinkSessionJob` or `FlinkMiniCluster` starts from an existing snapshot by carrying its path in the job spec. Despite its savepoint-specific name, the field accepts the path of either snapshot type:
 
 ```yaml
 job:

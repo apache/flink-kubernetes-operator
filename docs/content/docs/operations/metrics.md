@@ -129,7 +129,7 @@ flink_k8soperator_namespace_resource_AutoScaler_<jobVertexID>_TRUE_PROCESSING_RA
 ```
 
 ## Operator Custom Resource Metrics
-The operator gathers aggregate metrics about managed custom resources (`FlinkDeployment`, `FlinkSessionJob`, `FlinkBlueGreenDeployment`).
+The operator gathers aggregate metrics about managed custom resources (`FlinkDeployment`, `FlinkSessionJob`, `FlinkBlueGreenDeployment`, `FlinkMiniCluster`).
 
 The Metrics column in the tables below lists only the path suffix that follows the scope prefix. The full identifier, and whether variables appear inline or as labels, depends on the configured scope format and on the reporter in use.
 
@@ -168,7 +168,7 @@ The Metrics column in the tables below lists only the path suffix that follows t
       <td>Histogram</td>
     </tr>
     <tr>
-      <th rowspan="17"><strong>Namespace</strong></th>
+      <th rowspan="22"><strong>Namespace</strong></th>
       <td rowspan="5">FlinkBlueGreenDeployment</td>
       <td>BlueGreenState.&lt;State&gt;.Count</td>
       <td>Number of managed FlinkBlueGreenDeployment resources currently in state &lt;State&gt; per namespace.</td>
@@ -213,6 +213,32 @@ The Metrics column in the tables below lists only the path suffix that follows t
     <tr>
       <td>ResourceUsage.Cpu/Memory/StateSize</td>
       <td>Total resources used per namespace. <code>Cpu</code> / <code>Memory</code> aggregate cluster requests across deployments; <code>StateSize</code> aggregates the last observed checkpoint state size reported via the JobManager REST API.</td>
+      <td>Gauge</td>
+    </tr>
+    <tr>
+      <td rowspan="5">FlinkMiniCluster</td>
+      <td>Count</td>
+      <td>Number of managed FlinkMiniCluster resources per namespace.</td>
+      <td>Gauge</td>
+    </tr>
+    <tr>
+      <td>FlinkMinorVersion.&lt;FlinkMinorVersion&gt;.Count</td>
+      <td>Number of managed FlinkMiniCluster resources per Flink minor version per namespace.</td>
+      <td>Gauge</td>
+    </tr>
+    <tr>
+      <td>FlinkVersion.&lt;FlinkVersion&gt;.Count</td>
+      <td>Number of managed FlinkMiniCluster resources per Flink version per namespace.</td>
+      <td>Gauge</td>
+    </tr>
+    <tr>
+      <td>PodDeploymentStatus.&lt;Status&gt;.Count</td>
+      <td>Number of managed FlinkMiniCluster resources per pod deployment status per namespace.</td>
+      <td>Gauge</td>
+    </tr>
+    <tr>
+      <td>ResourceUsage.Cpu/Memory/StateSize</td>
+      <td>Total resources used by FlinkMiniCluster resources per namespace. <code>Cpu</code> / <code>Memory</code> aggregate the limit of each MiniCluster's main container, or its request when no limit is set; <code>StateSize</code> aggregates the last observed checkpoint state size.</td>
       <td>Gauge</td>
     </tr>
     <tr>
@@ -331,6 +357,18 @@ State time metrics track how long a resource spends in each state, which helps i
 These namespace-level gauges summarize the JobManager deployment status reported by the operator for every `FlinkDeployment` it manages. They complement the lifecycle metrics by exposing the underlying JobManager health (is the JM pod ready, still deploying, missing, in error?), which is useful for dashboards that correlate controller-level lifecycle transitions with Kubernetes-level deployment readiness, and for alerting on stuck `DEPLOYING` / `MISSING` / `ERROR` states.
 
 The `JmDeploymentStatus.<Status>.Count` gauge tracks how many `FlinkDeployment` resources are currently in each JobManager deployment status per namespace. The `<Status>` values reported are: `READY`, `DEPLOYED_NOT_READY`, `DEPLOYING`, `MISSING`, `ERROR`.
+
+### FlinkMiniCluster Metrics
+
+These namespace-level metrics give the same fleet-wide view of `FlinkMiniCluster` resources as the metrics above give of `FlinkDeployment` resources, and are reported separately so that the two kinds can be told apart.
+
+- `Count`: number of managed `FlinkMiniCluster` resources per namespace.
+- `FlinkVersion.<FlinkVersion>.Count` / `FlinkMinorVersion.<FlinkMinorVersion>.Count`: number of managed `FlinkMiniCluster` resources per Flink version (or its `X.Y` minor prefix) per namespace.
+- `PodDeploymentStatus.<Status>.Count`: number of managed `FlinkMiniCluster` resources in each pod deployment status per namespace, with the same `<Status>` values as `JmDeploymentStatus`: `READY`, `DEPLOYED_NOT_READY`, `DEPLOYING`, `MISSING`, `ERROR`. It is named after the `status.podDeploymentStatus` field, as `JmDeploymentStatus` is named after `status.jobManagerDeploymentStatus`, because a MiniCluster has no separate JobManager Deployment.
+- `ResourceUsage.Cpu` / `ResourceUsage.Memory`: total CPU / memory of the MiniCluster pods in the namespace, taken from each main container's limit, or its request when no limit is set.
+- `ResourceUsage.StateSize`: last observed checkpoint state size aggregated across all `FlinkMiniCluster` resources in the namespace.
+
+The [JOSDK metrics](#josdk-metrics) of the operator's controllers include the `FlinkMiniCluster` controller, attributed to the `FlinkMiniCluster` kind.
 
 ### FlinkBlueGreenDeployment JobStatus Tracking
 

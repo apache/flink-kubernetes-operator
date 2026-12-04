@@ -36,6 +36,43 @@ function wait_for_logs {
   exit 1
 }
 
+function assert_no_logs {
+  local pod_name=$1
+  local unexpected_regex=$2
+
+  local logs matches
+  logs=$(kubectl logs $pod_name -c flink-main-container) || { echo "Could not read the logs of $pod_name"; exit 1; }
+  matches=$(grep -E "${unexpected_regex}" <<<"$logs")
+  if [ "$matches" ]; then
+    echo "Unexpected log \"$2\" shows up:"
+    echo "$matches"
+    exit 1
+  fi
+  echo "Log \"$2\" does not show up."
+}
+
+function wait_for_container_restarts {
+  local pod_name=$1
+  local expected_restarts=$2
+  local timeout=$3
+  local restarts
+
+  # Logs of the restarted container only become valid anchors once the restart is confirmed:
+  # until then, kubectl logs still returns the previous container's lines.
+  echo "Waiting for $pod_name to restart $expected_restarts time(s)..."
+  for i in $(seq 1 ${timeout}); do
+    restarts=$(kubectl get pod $pod_name -o jsonpath='{.status.containerStatuses[?(@.name=="flink-main-container")].restartCount}')
+    if [ "${restarts:-0}" -ge "$expected_restarts" ]; then
+      echo "$pod_name restarted $restarts time(s)."
+      return
+    fi
+
+    sleep 1
+  done
+  echo "$pod_name restarted ${restarts:-0} time(s) instead of $expected_restarts within a timeout of ${timeout} sec"
+  exit 1
+}
+
 function wait_for_operator_logs {
   local operator_pod_name=$1
   local successful_response_regex=$2
@@ -131,10 +168,11 @@ function assert_available_slots() {
 function wait_for_jobmanager_running() {
     CLUSTER_ID=$1
     TIMEOUT=$2
+    local COMPONENT=${3:-jobmanager}
     retry_times 30 3 "kubectl get deploy/${CLUSTER_ID}" || exit 1
 
     kubectl wait --for=condition=Available --timeout=${TIMEOUT}s deploy/${CLUSTER_ID} || exit 1
-    jm_pod_name=$(get_jm_pod_name $CLUSTER_ID)
+    jm_pod_name=$(get_jm_pod_name $CLUSTER_ID $COMPONENT)
 
     echo "Waiting for jobmanager pod ${jm_pod_name} ready."
     kubectl wait --for=condition=Ready --timeout=${TIMEOUT}s pod/$jm_pod_name || exit 1
@@ -164,7 +202,8 @@ function get_operator_pod_name() {
 
 function get_jm_pod_name() {
     CLUSTER_ID=$1
-    jm_pod_name=$(kubectl get pods --selector="app=${CLUSTER_ID},component=jobmanager" -o jsonpath='{..metadata.name}')
+    local COMPONENT=${2:-jobmanager}
+    jm_pod_name=$(kubectl get pods --selector="app=${CLUSTER_ID},component=${COMPONENT}" -o jsonpath='{..metadata.name}')
     if [ "$(grep -c . <<<"${jm_pod_name}")" != 1 ]; then
       echo "Invalid job manager pod name: ${jm_pod_name}" >&2
       exit 1

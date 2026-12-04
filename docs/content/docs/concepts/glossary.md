@@ -44,7 +44,7 @@ The Java Operator SDK controller for a given custom resource (for example the `F
 
 #### Custom Resource
 
-One of the operator's Kubernetes custom resources in the `flink.apache.org` API group: `FlinkDeployment`, `FlinkSessionJob`, `FlinkStateSnapshot`, or `FlinkBlueGreenDeployment`. See [Custom Resource]({{< ref "docs/custom-resource/overview" >}}).
+One of the operator's Kubernetes custom resources in the `flink.apache.org` API group: `FlinkDeployment`, `FlinkSessionJob`, `FlinkStateSnapshot`, `FlinkBlueGreenDeployment`, or `FlinkMiniCluster`. See [Custom Resource]({{< ref "docs/custom-resource/overview" >}}).
 
 #### Deployed Config
 
@@ -61,6 +61,10 @@ The mechanism that allows several operator replicas to run at once with exactly 
 #### Lifecycle State
 
 The operator's high-level computed state for a resource, one of `CREATED`, `SUSPENDED`, `UPGRADING`, `DEPLOYED`, `STABLE`, `ROLLING_BACK`, `ROLLED_BACK`, `FAILED`, `DELETING`, or `DELETED`. See [Status and Lifecycle]({{< ref "docs/custom-resource/status-and-lifecycle" >}}).
+
+#### MiniCluster
+
+A Flink cluster that runs the JobManager and a TaskManager in a single JVM process. Represented by a `FlinkMiniCluster`, which runs one job in one pod. See [MiniCluster Deployments]({{< ref "docs/managing/minicluster" >}}).
 
 #### Native and Standalone Mode
 
