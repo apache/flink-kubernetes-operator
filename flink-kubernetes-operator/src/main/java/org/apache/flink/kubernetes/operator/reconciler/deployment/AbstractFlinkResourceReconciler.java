@@ -19,6 +19,8 @@ package org.apache.flink.kubernetes.operator.reconciler.deployment;
 
 import org.apache.flink.annotation.VisibleForTesting;
 import org.apache.flink.autoscaler.JobAutoScaler;
+import org.apache.flink.autoscaler.autoresume.JobAutoResumer;
+import org.apache.flink.autoscaler.autosuspend.JobAutoSuspender;
 import org.apache.flink.configuration.Configuration;
 import org.apache.flink.kubernetes.configuration.KubernetesConfigOptions;
 import org.apache.flink.kubernetes.operator.api.AbstractFlinkResource;
@@ -31,7 +33,9 @@ import org.apache.flink.kubernetes.operator.api.spec.UpgradeMode;
 import org.apache.flink.kubernetes.operator.api.status.CommonStatus;
 import org.apache.flink.kubernetes.operator.api.status.JobManagerDeploymentStatus;
 import org.apache.flink.kubernetes.operator.api.status.ReconciliationState;
+import org.apache.flink.kubernetes.operator.autoresume.KubernetesJobAutoResumeContext;
 import org.apache.flink.kubernetes.operator.autoscaler.KubernetesJobAutoScalerContext;
+import org.apache.flink.kubernetes.operator.autosuspend.KubernetesJobAutoSuspendContext;
 import org.apache.flink.kubernetes.operator.config.KubernetesOperatorConfigOptions;
 import org.apache.flink.kubernetes.operator.controller.FlinkResourceContext;
 import org.apache.flink.kubernetes.operator.exception.ReconciliationException;
@@ -50,6 +54,8 @@ import io.javaoperatorsdk.operator.api.reconciler.RetryInfo;
 import io.javaoperatorsdk.operator.processing.event.ResourceID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+
+import javax.annotation.Nullable;
 
 import java.time.Clock;
 import java.time.Duration;
@@ -77,6 +83,12 @@ public abstract class AbstractFlinkResourceReconciler<
     protected final StatusRecorder<CR, STATUS> statusRecorder;
     protected final JobAutoScaler<ResourceID, KubernetesJobAutoScalerContext> autoscaler;
 
+    // Only set for the resources that support automatic suspension
+    @Nullable
+    private final JobAutoSuspender<ResourceID, KubernetesJobAutoSuspendContext> autoSuspender;
+
+    @Nullable private final JobAutoResumer<ResourceID, KubernetesJobAutoResumeContext> autoResumer;
+
     public static final String MSG_SUSPENDED = "Suspending existing deployment.";
     public static final String MSG_SPEC_CHANGED =
             "%s change(s) detected (%s), starting reconciliation.";
@@ -89,9 +101,20 @@ public abstract class AbstractFlinkResourceReconciler<
             EventRecorder eventRecorder,
             StatusRecorder<CR, STATUS> statusRecorder,
             JobAutoScaler<ResourceID, KubernetesJobAutoScalerContext> autoscaler) {
+        this(eventRecorder, statusRecorder, autoscaler, null, null);
+    }
+
+    public AbstractFlinkResourceReconciler(
+            EventRecorder eventRecorder,
+            StatusRecorder<CR, STATUS> statusRecorder,
+            JobAutoScaler<ResourceID, KubernetesJobAutoScalerContext> autoscaler,
+            @Nullable JobAutoSuspender<ResourceID, KubernetesJobAutoSuspendContext> autoSuspender,
+            @Nullable JobAutoResumer<ResourceID, KubernetesJobAutoResumeContext> autoResumer) {
         this.eventRecorder = eventRecorder;
         this.statusRecorder = statusRecorder;
         this.autoscaler = autoscaler;
+        this.autoSuspender = autoSuspender;
+        this.autoResumer = autoResumer;
     }
 
     @Override
@@ -132,6 +155,8 @@ public abstract class AbstractFlinkResourceReconciler<
         SPEC currentDeploySpec = cr.getSpec();
 
         applyAutoscaler(ctx);
+        applyAutoResume(ctx);
+        applyAutoSuspend(ctx);
 
         var reconciliationState = reconciliationStatus.getState();
         var specDiff =
@@ -205,6 +230,24 @@ public abstract class AbstractFlinkResourceReconciler<
         }
 
         autoscaler.scale(autoScalerCtx);
+    }
+
+    private void applyAutoResume(FlinkResourceContext<CR> ctx) throws Exception {
+        if (autoResumer == null) {
+            return;
+        }
+        autoResumer.resume(ctx.getJobAutoResumeContext());
+        // The decision must be durable before the job state is changed
+        statusRecorder.patchAndCacheStatus(ctx.getResource(), ctx.getKubernetesClient());
+    }
+
+    private void applyAutoSuspend(FlinkResourceContext<CR> ctx) throws Exception {
+        if (autoSuspender == null) {
+            return;
+        }
+        autoSuspender.suspend(ctx.getJobAutoSuspendContext());
+        // The decision must be durable before the job state is changed
+        statusRecorder.patchAndCacheStatus(ctx.getResource(), ctx.getKubernetesClient());
     }
 
     private void triggerSpecChangeEvent(CR cr, DiffResult<SPEC> specDiff, KubernetesClient client) {

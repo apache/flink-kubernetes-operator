@@ -95,6 +95,11 @@ public class InMemoryAutoScalerStateStore<KEY, Context extends JobAutoScalerCont
     }
 
     @Override
+    public void removeScalingTracking(Context jobContext) {
+        scalingTrackingStore.remove(jobContext.getJobKey());
+    }
+
+    @Override
     public void removeScalingHistory(Context jobContext) {
         scalingHistoryStore.remove(jobContext.getJobKey());
     }
@@ -162,6 +167,11 @@ public class InMemoryAutoScalerStateStore<KEY, Context extends JobAutoScalerCont
     public DelayedScaleDown getDelayedScaleDown(Context jobContext) {
         return Optional.ofNullable(delayedScaleDownStore.get(jobContext.getJobKey()))
                 .orElse(new DelayedScaleDown());
+    }
+
+    @Override
+    public void removeDelayedScaleDown(Context jobContext) {
+        delayedScaleDownStore.remove(jobContext.getJobKey());
     }
 
     @Override

@@ -178,6 +178,29 @@ public abstract class AbstractAutoScalerStateStoreTest<
     }
 
     @Test
+    protected void testRemoveScalingTrackingAndDelayedScaleDown() throws Exception {
+        var scalingTracking = new ScalingTracking();
+        scalingTracking.addScalingRecord(Instant.now(), new ScalingRecord());
+        stateStore.storeScalingTracking(ctx, scalingTracking);
+
+        var delayedScaleDown = new DelayedScaleDown();
+        delayedScaleDown.triggerScaleDown(new JobVertexID(), Instant.now(), 10, true);
+        stateStore.storeDelayedScaleDown(ctx, delayedScaleDown);
+
+        stateStore.storeCollectedMetrics(
+                ctx, new TreeMap<>(Map.of(Instant.now(), new CollectedMetrics())));
+        stateStore.flush(ctx);
+
+        stateStore.removeScalingTracking(ctx);
+        stateStore.removeDelayedScaleDown(ctx);
+        stateStore.flush(ctx);
+
+        assertThat(stateStore.getScalingTracking(ctx).getScalingRecords()).isEmpty();
+        assertThat(stateStore.getDelayedScaleDown(ctx).getDelayedVertices()).isEmpty();
+        assertThat(stateStore.getCollectedMetrics(ctx)).isNotEmpty();
+    }
+
+    @Test
     protected void testDiscardAllState() throws Exception {
         assertThat(stateStore.getCollectedMetrics(ctx)).isEmpty();
         assertThat(stateStore.getScalingHistory(ctx)).isEmpty();

@@ -21,13 +21,20 @@ package org.apache.flink.autoscaler.utils;
 import org.apache.flink.autoscaler.config.AutoScalerOptions;
 import org.apache.flink.configuration.Configuration;
 
+import org.quartz.CronExpression;
 import org.quartz.impl.calendar.CronCalendar;
 import org.quartz.impl.calendar.DailyCalendar;
 
+import javax.annotation.Nullable;
+
+import java.text.ParseException;
+import java.time.Duration;
 import java.time.Instant;
+import java.time.ZoneId;
 import java.util.Date;
 import java.util.List;
 import java.util.Optional;
+import java.util.TimeZone;
 
 /** Calendar utilities. */
 public class CalendarUtils {
@@ -113,6 +120,41 @@ public class CalendarUtils {
             }
         }
         return result;
+    }
+
+    public static boolean hasFireTimeBetween(
+            String cronExpression,
+            @Nullable String timeZone,
+            @Nullable Duration window,
+            Instant from,
+            Instant to)
+            throws ParseException {
+        var cron = new CronExpression(cronExpression);
+        if (timeZone != null) {
+            cron.setTimeZone(TimeZone.getTimeZone(ZoneId.of(timeZone)));
+        }
+        // With a window, a fire time only counts for that long
+        if (window != null && to.minus(window).isAfter(from)) {
+            from = to.minus(window);
+        }
+        var next = cron.getNextValidTimeAfter(Date.from(from));
+        return next != null && !next.toInstant().isAfter(to);
+    }
+
+    public static Optional<String> validateCron(
+            String expressionKey,
+            @Nullable String cronExpression,
+            String timeZoneKey,
+            @Nullable String timeZone) {
+        if (cronExpression == null || !CronExpression.isValidExpression(cronExpression)) {
+            return Optional.of(
+                    String.format(
+                            "Invalid cron expression %s in %s", cronExpression, expressionKey));
+        }
+        if (timeZone != null && !ZoneId.getAvailableZoneIds().contains(timeZone)) {
+            return Optional.of(String.format("Invalid time zone %s in %s", timeZone, timeZoneKey));
+        }
+        return Optional.empty();
     }
 
     public static boolean inExcludedPeriods(Configuration conf, Instant instant) {

@@ -211,6 +211,26 @@ spec:
                     - "RUNNING"
                     - "SUSPENDED"
                     type: "string"
+                  stateOverride:
+                    properties:
+                      expired:
+                        type: "boolean"
+                      idleSince:
+                        type: "string"
+                      lastResumeReason:
+                        type: "string"
+                      lastResumeTime:
+                        type: "string"
+                      lastSuspendReason:
+                        type: "string"
+                      lastSuspendTime:
+                        type: "string"
+                      state:
+                        enum:
+                        - "running"
+                        - "suspended"
+                        type: "string"
+                    type: "object"
                   updateTime:
                     type: "string"
                   upgradeSavepointPath:

@@ -28,6 +28,7 @@ import org.apache.flink.kubernetes.operator.exception.DeploymentFailedException;
 import org.apache.flink.kubernetes.operator.exception.ReconciliationException;
 import org.apache.flink.kubernetes.operator.exception.UpgradeFailureException;
 import org.apache.flink.kubernetes.operator.health.CanaryResourceManager;
+import org.apache.flink.kubernetes.operator.jobstate.JobStateOverrideUtils;
 import org.apache.flink.kubernetes.operator.observer.deployment.FlinkDeploymentObserverFactory;
 import org.apache.flink.kubernetes.operator.reconciler.ReconciliationUtils;
 import org.apache.flink.kubernetes.operator.reconciler.deployment.ReconcilerFactory;
@@ -50,6 +51,7 @@ import io.javaoperatorsdk.operator.processing.event.source.EventSource;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -141,6 +143,8 @@ public class FlinkDeploymentController
 
         statusRecorder.updateStatusFromCache(flinkApp);
         FlinkDeployment previousDeployment = ReconciliationUtils.clone(flinkApp);
+        // The observer and the validation must already see the job state the operator enforces
+        JobStateOverrideUtils.applyOverride(flinkApp);
         var ctx = ctxFactory.getResourceContext(flinkApp, josdkContext);
 
         // If we get an unsupported Flink version, trigger event and exit
@@ -173,8 +177,17 @@ public class FlinkDeploymentController
         flinkApp.getStatus().setRunningConditionIfRequired();
         LOG.debug("End of reconciliation");
         statusRecorder.patchAndCacheStatus(flinkApp, ctx.getKubernetesClient());
-        return ReconciliationUtils.toUpdateControl(
-                ctx.getOperatorConfig(), flinkApp, previousDeployment, true);
+        var updateControl =
+                ReconciliationUtils.toUpdateControl(
+                        ctx.getOperatorConfig(), flinkApp, previousDeployment, true);
+        // A job waiting for its automatic resume may be reconciled more often than the others
+        JobStateOverrideUtils.getResumeReconcileInterval(ctx)
+                .map(Duration::toMillis)
+                .filter(
+                        interval ->
+                                interval < updateControl.getScheduleDelay().orElse(Long.MAX_VALUE))
+                .ifPresent(updateControl::rescheduleAfter);
+        return updateControl;
     }
 
     private void triggerErrorEvent(

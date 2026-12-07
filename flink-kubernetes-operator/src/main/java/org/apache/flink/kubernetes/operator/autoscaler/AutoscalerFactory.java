@@ -21,6 +21,7 @@ import org.apache.flink.autoscaler.JobAutoScaler;
 import org.apache.flink.autoscaler.JobAutoScalerImpl;
 import org.apache.flink.autoscaler.RestApiMetricsCollector;
 import org.apache.flink.autoscaler.ScalingExecutor;
+import org.apache.flink.autoscaler.ScalingMetricCollector;
 import org.apache.flink.autoscaler.ScalingMetricEvaluator;
 import org.apache.flink.kubernetes.operator.autoscaler.state.ConfigMapStore;
 import org.apache.flink.kubernetes.operator.autoscaler.state.KubernetesAutoScalerStateStore;
@@ -38,12 +39,26 @@ public class AutoscalerFactory {
             EventRecorder eventRecorder,
             ClusterResourceManager clusterResourceManager,
             AutoscalerPlugins plugins) {
-
         var stateStore = new KubernetesAutoScalerStateStore(new ConfigMapStore(client));
+        return create(
+                eventRecorder,
+                clusterResourceManager,
+                plugins,
+                stateStore,
+                new RestApiMetricsCollector<>(stateStore));
+    }
+
+    public static JobAutoScaler<ResourceID, KubernetesJobAutoScalerContext> create(
+            EventRecorder eventRecorder,
+            ClusterResourceManager clusterResourceManager,
+            AutoscalerPlugins plugins,
+            KubernetesAutoScalerStateStore stateStore,
+            ScalingMetricCollector<ResourceID, KubernetesJobAutoScalerContext> metricCollector) {
+
         var eventHandler = new KubernetesAutoScalerEventHandler(eventRecorder);
 
         return new JobAutoScalerImpl<>(
-                new RestApiMetricsCollector<>(stateStore),
+                metricCollector,
                 new ScalingMetricEvaluator<>(plugins.getEvaluators()),
                 new ScalingExecutor<>(
                         eventHandler,

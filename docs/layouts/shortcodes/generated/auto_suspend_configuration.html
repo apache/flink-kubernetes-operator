@@ -1,0 +1,96 @@
+<table class="configuration table table-bordered">
+    <thead>
+        <tr>
+            <th class="text-left" style="width: 20%">Key</th>
+            <th class="text-left" style="width: 15%">Default</th>
+            <th class="text-left" style="width: 10%">Type</th>
+            <th class="text-left" style="width: 55%">Description</th>
+        </tr>
+    </thead>
+    <tbody>
+        <tr>
+            <td><h5>job.autosuspend.cron.expression</h5></td>
+            <td style="word-wrap: break-word;">(none)</td>
+            <td>String</td>
+            <td>Cron expression in Quartz format (6 or 7 positions) at which the cron detector suspends the job, for example 0 0 20 ? * MON-FRI.</td>
+        </tr>
+        <tr>
+            <td><h5>job.autosuspend.cron.timezone</h5></td>
+            <td style="word-wrap: break-word;">(none)</td>
+            <td>String</td>
+            <td>Time zone of the cron expression, for example Europe/Bucharest. Defaults to the time zone of the operator.</td>
+        </tr>
+        <tr>
+            <td><h5>job.autosuspend.cron.window</h5></td>
+            <td style="word-wrap: break-word;">(none)</td>
+            <td>Duration</td>
+            <td>Time after a scheduled time during which the cron detector still asks for the suspension. Without it, a scheduled time counts until the job is suspended.</td>
+        </tr>
+        <tr>
+            <td><h5>job.autosuspend.detector.mode</h5></td>
+            <td style="word-wrap: break-word;">ALL</td>
+            <td><p>Enum</p></td>
+            <td>Whether all of the detectors have to agree to suspend the job, or any of them is enough.<br /><br />Possible values:<ul><li>"ALL"</li><li>"ANY"</li></ul></td>
+        </tr>
+        <tr>
+            <td><h5>job.autosuspend.detectors</h5></td>
+            <td style="word-wrap: break-word;">IDLE</td>
+            <td><p>List&lt;Enum&gt;</p></td>
+            <td>A (semicolon-separated) list of detectors deciding when the job is suspended.<br /><br />Possible values:<ul><li>"IDLE"</li><li>"CRON"</li><li>"PROMETHEUS"</li></ul></td>
+        </tr>
+        <tr>
+            <td><h5>job.autosuspend.enabled</h5></td>
+            <td style="word-wrap: break-word;">false</td>
+            <td>Boolean</td>
+            <td>Enable automatic suspension of the job. A suspended job keeps its state and releases its cluster.</td>
+        </tr>
+        <tr>
+            <td><h5>job.autosuspend.expiration.action</h5></td>
+            <td style="word-wrap: break-word;">WARN</td>
+            <td><p>Enum</p></td>
+            <td>What happens to a job that stayed suspended longer than the expiration duration: report it with an event, or resume it.<br /><br />Possible values:<ul><li>"WARN"</li><li>"RESUME"</li></ul></td>
+        </tr>
+        <tr>
+            <td><h5>job.autosuspend.expiration.duration</h5></td>
+            <td style="word-wrap: break-word;">(none)</td>
+            <td>Duration</td>
+            <td>Time an automatically suspended job may stay suspended. Unlimited by default.</td>
+        </tr>
+        <tr>
+            <td><h5>job.autosuspend.idle.duration</h5></td>
+            <td style="word-wrap: break-word;">30 min</td>
+            <td>Duration</td>
+            <td>Time all sources must be idle before the idle detector suspends the job.</td>
+        </tr>
+        <tr>
+            <td><h5>job.autosuspend.idle.max-input-rate</h5></td>
+            <td style="word-wrap: break-word;">0.0</td>
+            <td>Double</td>
+            <td>Input rate (records per second) up to which a source without pending records counts as idle.</td>
+        </tr>
+        <tr>
+            <td><h5>job.autosuspend.prometheus.endpoint</h5></td>
+            <td style="word-wrap: break-word;">(none)</td>
+            <td>String</td>
+            <td>Address of the Prometheus server queried by the prometheus detector, for example http://prometheus:9090.</td>
+        </tr>
+        <tr>
+            <td><h5>job.autosuspend.prometheus.query</h5></td>
+            <td style="word-wrap: break-word;">(none)</td>
+            <td>String</td>
+            <td>Instant query of the prometheus detector. The job is suspended while the result holds a sample with a non-zero value.</td>
+        </tr>
+        <tr>
+            <td><h5>job.autosuspend.prometheus.timeout</h5></td>
+            <td style="word-wrap: break-word;">5 s</td>
+            <td>Duration</td>
+            <td>Timeout of the query of the prometheus detector.</td>
+        </tr>
+        <tr>
+            <td><h5>job.autosuspend.stabilization.interval</h5></td>
+            <td style="word-wrap: break-word;">5 min</td>
+            <td>Duration</td>
+            <td>Period after the job started running in which it is not suspended.</td>
+        </tr>
+    </tbody>
+</table>

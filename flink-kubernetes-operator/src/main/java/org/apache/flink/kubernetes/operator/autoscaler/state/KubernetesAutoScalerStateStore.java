@@ -134,6 +134,11 @@ public class KubernetesAutoScalerStateStore
     }
 
     @Override
+    public void removeScalingTracking(KubernetesJobAutoScalerContext jobContext) {
+        configMapStore.removeSerializedState(jobContext, SCALING_TRACKING_KEY);
+    }
+
+    @Override
     public void removeScalingHistory(KubernetesJobAutoScalerContext jobContext) {
         configMapStore.removeSerializedState(jobContext, SCALING_HISTORY_KEY);
     }
@@ -224,6 +229,11 @@ public class KubernetesAutoScalerStateStore
                 DELAYED_SCALE_DOWN,
                 KubernetesAutoScalerStateStore::deserializeDelayedScaleDown,
                 DelayedScaleDown::new);
+    }
+
+    @Override
+    public void removeDelayedScaleDown(KubernetesJobAutoScalerContext jobContext) {
+        configMapStore.removeSerializedState(jobContext, DELAYED_SCALE_DOWN);
     }
 
     /** Deserializes a single stored state value, allowed to fail on untrusted input. */

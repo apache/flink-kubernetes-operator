@@ -1321,6 +1321,36 @@ public class DefaultValidatorTest {
     }
 
     @Test
+    public void testAutoSuspendAndAutoResumeConfiguration() {
+        testSuccess(
+                dep ->
+                        dep.getSpec()
+                                .getFlinkConfiguration()
+                                .putAllFrom(
+                                        Map.of(
+                                                "job.autosuspend.enabled", "true",
+                                                "job.autoresume.enabled", "true",
+                                                "job.autoresume.triggers", "cron",
+                                                "job.autoresume.cron.expression",
+                                                        "0 0 9 ? * MON-FRI")));
+        testError(
+                dep ->
+                        dep.getSpec()
+                                .getFlinkConfiguration()
+                                .putAllFrom(
+                                        Map.of(
+                                                "job.autosuspend.enabled", "true",
+                                                "job.autosuspend.detectors", "cron")),
+                "Invalid cron expression null in job.autosuspend.cron.expression");
+        testError(
+                dep ->
+                        dep.getSpec()
+                                .getFlinkConfiguration()
+                                .putAllFrom(Map.of("job.autoresume.enabled", "true")),
+                "At least one trigger is needed in job.autoresume.triggers");
+    }
+
+    @Test
     public void testAutoScalerDeploymentWithInvalidExcludedPeriods() {
         var result =
                 testAutoScalerConfiguration(
