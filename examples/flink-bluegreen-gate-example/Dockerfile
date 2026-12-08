@@ -20,4 +20,4 @@
 ARG FLINK_IMAGE=flink:1.20-java17
 FROM ${FLINK_IMAGE}
 # Outside /opt/flink/usrlib, over which the operator mounts an empty directory in standalone mode
-COPY ./target/flink-bluegreen-advanced-example-*.jar /opt/flink/job/bluegreen-advanced-example.jar
+COPY ./target/flink-bluegreen-gate-example-*.jar /opt/flink/job/bluegreen-gate-example.jar

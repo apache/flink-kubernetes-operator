@@ -19,7 +19,7 @@
 apiVersion: flink.apache.org/v1beta1
 kind: FlinkBlueGreenDeployment
 metadata:
-  name: bg-advanced-example
+  name: bg-gate-example
 spec:
   gate:
     enabled: true
@@ -30,8 +30,8 @@ spec:
     kubernetes.operator.bluegreen.gate.timeout: "5 min"
   template:
     spec:
-      # Built from examples/flink-bluegreen-advanced-example, see test_bluegreen_advanced.sh
-      image: flink-bluegreen-advanced-example:ci-latest
+      # Built from examples/flink-bluegreen-gate-example, see test_bluegreen_gate.sh
+      image: flink-bluegreen-gate-example:ci-latest
       imagePullPolicy: IfNotPresent
       flinkVersion: v1_20
       flinkConfiguration:
@@ -53,7 +53,7 @@ spec:
           volumes:
             - name: flink-volume
               persistentVolumeClaim:
-                claimName: flink-bg-advanced
+                claimName: flink-bg-gate
       jobManager:
         resources:
           requests:
@@ -65,8 +65,8 @@ spec:
             memory: "1Gi"
             cpu: "0.5"
       job:
-        jarURI: local:///opt/flink/job/bluegreen-advanced-example.jar
-        entryClass: org.apache.flink.examples.bluegreen.BlueGreenAdvancedExample
+        jarURI: local:///opt/flink/job/bluegreen-gate-example.jar
+        entryClass: org.apache.flink.examples.bluegreen.BlueGreenGateExample
         args:
           - "--output"
           - "/opt/flink/volume/output"
@@ -78,7 +78,7 @@ spec:
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
-  name: flink-bg-advanced
+  name: flink-bg-gate
 spec:
   accessModes:
     - ReadWriteOnce
@@ -92,7 +92,7 @@ spec:
 apiVersion: v1
 kind: Pod
 metadata:
-  name: bg-advanced-output-reader
+  name: bg-gate-output-reader
 spec:
   terminationGracePeriodSeconds: 1
   containers:
@@ -106,4 +106,4 @@ spec:
   volumes:
     - name: flink-volume
       persistentVolumeClaim:
-        claimName: flink-bg-advanced
+        claimName: flink-bg-gate

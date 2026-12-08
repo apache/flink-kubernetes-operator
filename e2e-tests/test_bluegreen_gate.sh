@@ -17,8 +17,8 @@
 # limitations under the License.
 ################################################################################
 
-# This script tests the ADVANCED Blue/Green transition mode as follows:
-# - Create a FlinkBlueGreenDeployment in ADVANCED mode, which starts the "Blue" FlinkDeployment
+# This script tests a gated Blue/Green transition as follows:
+# - Create a FlinkBlueGreenDeployment with the gate enabled, which starts the "Blue" FlinkDeployment
 #   with the gate the job places in front of its sink
 # - Trigger a transition, which starts the "Green" FlinkDeployment from a savepoint of Blue
 # - Verify that the gates hand over: Blue is stopped and deleted, Green becomes the active one
@@ -26,14 +26,14 @@
 # - Verify the output of both: every record written exactly once, by Blue up to the cutover point
 #   and by Green after it, including the late records Green only writes once past it
 #
-# The job is examples/flink-bluegreen-advanced-example, in the image
-# flink-bluegreen-advanced-example:ci-latest. To build it for a local run, against minikube's
+# The job is examples/flink-bluegreen-gate-example, in the image
+# flink-bluegreen-gate-example:ci-latest. To build it for a local run, against minikube's
 # docker and the Flink version under test:
 #   mvn install -DskipTests -pl flink-kubernetes-operator-bluegreen-client -am
-#   mvn package -DskipTests -Dflink.version=2.2.1 -pl examples/flink-bluegreen-advanced-example
+#   mvn package -DskipTests -Dflink.version=2.2.1 -pl examples/flink-bluegreen-gate-example
 #   eval $(minikube docker-env)
-#   docker build --build-arg FLINK_IMAGE=flink:2.2-java17 -t flink-bluegreen-advanced-example:ci-latest \
-#     examples/flink-bluegreen-advanced-example
+#   docker build --build-arg FLINK_IMAGE=flink:2.2-java17 -t flink-bluegreen-gate-example:ci-latest \
+#     examples/flink-bluegreen-gate-example
 #
 # TODO: an abort after the cutover point is set (for example Green failing once Blue has handed
 # over) must redeploy Blue from the transition savepoint through its savepointRedeployNonce, so that
@@ -42,17 +42,17 @@
 SCRIPT_DIR=$(dirname "$(readlink -f "$0")")
 source "${SCRIPT_DIR}/utils.sh"
 
-CLUSTER_ID="bg-advanced-example"
+CLUSTER_ID="bg-gate-example"
 # Kept apart from CLUSTER_ID, which helpers in utils.sh overwrite with the cluster they wait for
 BG_CLUSTER_ID=$CLUSTER_ID
 BLUE_CLUSTER_ID=$CLUSTER_ID"-blue"
 GREEN_CLUSTER_ID=$CLUSTER_ID"-green"
 
-APPLICATION_YAML="${SCRIPT_DIR}/data/bluegreen-advanced.yaml"
+APPLICATION_YAML="${SCRIPT_DIR}/data/bluegreen-gate.yaml"
 APPLICATION_IDENTIFIER="flinkbgdep/$CLUSTER_ID"
 BLUE_APPLICATION_IDENTIFIER="flinkdep/$BLUE_CLUSTER_ID"
 GREEN_APPLICATION_IDENTIFIER="flinkdep/$GREEN_CLUSTER_ID"
-OUTPUT_READER="bg-advanced-output-reader"
+OUTPUT_READER="bg-gate-output-reader"
 OUTPUT_DIR="/opt/flink/volume/output"
 TIMEOUT=300
 
@@ -158,4 +158,4 @@ read_output | awk -F, \
     }
   }' || exit 1
 
-echo "Successfully run the Flink Blue/Green ADVANCED mode test"
+echo "Successfully run the Flink Blue/Green gate test"

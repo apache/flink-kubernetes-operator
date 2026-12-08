@@ -280,8 +280,8 @@ jobs:
       flink-version: ${{ matrix.flink-version }}
       test: ${{ matrix.test }}
       mode: ${{ matrix.mode }}
-  e2e_bluegreen_advanced:
-    name: Blue/Green ADVANCED mode tests
+  e2e_bluegreen_gate:
+    name: Blue/Green gate tests
     needs: e2e_smoke_test
     strategy:
       matrix:
@@ -297,7 +297,7 @@ jobs:
     with:
       java-version: 17
       flink-version: ${{ matrix.flink-version }}
-      test: test_bluegreen_advanced.sh
+      test: test_bluegreen_gate.sh
       mode: ${{ matrix.mode }}
       # The job bundles the gate client, which is Java 17 bytecode
       append-java-version: true

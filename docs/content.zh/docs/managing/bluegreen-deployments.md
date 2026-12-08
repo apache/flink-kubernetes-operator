@@ -214,7 +214,7 @@ The gate phase, from the moment the new deployment is ready until every subtask 
 - **An explicit deployment deletion delay**: `kubernetes.operator.bluegreen.deployment-deletion.delay` must be set, to at least the job's maximum out-of-orderness, see [How the Hand-Over Works](#how-the-hand-over-works). A resource that leaves it unset is rejected.
 - **The `savepoint` or `last-state` upgrade mode**: the new deployment must start from the transition savepoint of the old one, and an abort after the cutover point redeploys the old deployment from it. `stateless` is rejected. On Flink 2.x, a job using the async state API needs that savepoint in the native format, see [Requirements](#requirements).
 - **A gate in the job**: placed on the `DataStream` the job writes, see [Enabling It](#enabling-it). SQL jobs that write through `INSERT INTO` have no such stream.
-- **The gate client in the job JAR**: add `org.apache.flink:flink-kubernetes-operator-bluegreen-client` at the operator's version, bundled into the job JAR rather than `provided`, so that the TaskManagers can load it. The same artifact serves Flink 1.x and 2.x jobs. The `examples/flink-bluegreen-advanced-example` job bundles it.
+- **The gate client in the job JAR**: add `org.apache.flink:flink-kubernetes-operator-bluegreen-client` at the operator's version, bundled into the job JAR rather than `provided`, so that the TaskManagers can load it. The same artifact serves Flink 1.x and 2.x jobs. The `examples/flink-bluegreen-gate-example` job bundles it.
 
 ### Enabling It
 

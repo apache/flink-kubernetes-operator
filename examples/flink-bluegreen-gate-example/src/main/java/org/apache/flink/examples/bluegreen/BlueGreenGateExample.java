@@ -38,8 +38,8 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 
 /**
- * A job for the ADVANCED Blue/Green transition mode, whose output shows how a transition split the
- * records between the two deployments.
+ * A job for gated Blue/Green transitions, whose output shows how a transition split the records
+ * between the two deployments.
  *
  * <p>The records carry a sequence id, and their event time follows the id: most are in order, every
  * 10th is out of order within the watermark bound, and every 100th is late, older than the
@@ -47,7 +47,7 @@ import java.time.Duration;
  * where the color is the deployment that wrote it, and commits on checkpoints. The gate sits in
  * front of the sink and reads each record's event time from its {@code eventTime} field.
  */
-public class BlueGreenAdvancedExample {
+public class BlueGreenGateExample {
 
     /** The event time of record 0, fixed so that every run produces the same records. */
     static final long BASE_TIME_MS = 1_700_000_000_000L;
@@ -104,7 +104,7 @@ public class BlueGreenAdvancedExample {
                 .sinkTo(sink)
                 .uid("output");
 
-        env.execute("Blue/Green Advanced Example");
+        env.execute("Blue/Green Gate Example");
     }
 
     private static String arg(String[] args, String name, String defaultValue) {

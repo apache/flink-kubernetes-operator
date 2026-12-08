@@ -17,13 +17,13 @@ specific language governing permissions and limitations
 under the License.
 -->
 
-# Flink Blue/Green ADVANCED Mode Example
+# Flink Blue/Green Gate Example
 
 ## Overview
 
-A job for the `ADVANCED` transition mode of `FlinkBlueGreenDeployment`, whose output shows how a
-transition split the records between the two deployments. It is the job of the
-`e2e-tests/test_bluegreen_advanced.sh` end-to-end test.
+A job for the gated transitions of `FlinkBlueGreenDeployment`, whose output shows how a transition
+split the records between the two deployments. It is the job of the
+`e2e-tests/test_bluegreen_gate.sh` end-to-end test.
 
 The records carry a sequence id, and their event time follows the id: most are in order, every
 10th is out of order within the 2 second watermark bound, and every 100th is late, 2 minutes older
@@ -40,9 +40,9 @@ Build the job against the Flink version of the image, then the image:
 
 ```bash
 mvn install -DskipTests -pl flink-kubernetes-operator-bluegreen-client -am
-mvn package -DskipTests -Dflink.version=2.2.1 -pl examples/flink-bluegreen-advanced-example
-docker build --build-arg FLINK_IMAGE=flink:2.2-java17 -t flink-bluegreen-advanced-example:latest \
-  examples/flink-bluegreen-advanced-example
+mvn package -DskipTests -Dflink.version=2.2.1 -pl examples/flink-bluegreen-gate-example
+docker build --build-arg FLINK_IMAGE=flink:2.2-java17 -t flink-bluegreen-gate-example:latest \
+  examples/flink-bluegreen-gate-example
 ```
 
-`e2e-tests/data/bluegreen-advanced.yaml` deploys it.
+`e2e-tests/data/bluegreen-gate.yaml` deploys it.
