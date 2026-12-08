@@ -213,6 +213,25 @@ under the License.
     </profiles>
     <build>
         <plugins>
+            <plugin>
+                <groupId>com.marvinformatics.jackson</groupId>
+                <artifactId>jackson-transformer-maven-plugin</artifactId>
+                <version>${jackson-transformer.version}</version>
+                <executions>
+                    <execution>
+                        <goals>
+                            <goal>transform</goal>
+                            <goal>test</goal>
+                        </goals>
+                    </execution>
+                </executions>
+                <configuration>
+                    <jackson2Defaults>true</jackson2Defaults>
+                    <testExcludes>
+                        <testExclude>.*FlinkConfigurationYamlSupportTest</testExclude>
+                    </testExcludes>
+                </configuration>
+            </plugin>
             <!--
               Declared before maven-resources-plugin so that crd-generator:generate runs before the
               copy-resources execution: both are bound to process-classes and Maven orders same-phase
