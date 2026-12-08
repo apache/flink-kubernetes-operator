@@ -19,6 +19,8 @@ package org.apache.flink.kubernetes.operator.utils;
 
 import org.apache.flink.kubernetes.operator.config.KubernetesOperatorConfigOptions;
 
+import javax.annotation.Nullable;
+
 import java.net.InetAddress;
 import java.net.URI;
 import java.net.URISyntaxException;
@@ -39,20 +41,29 @@ public final class JarUriValidationUtils {
 
     public static Optional<String> validateJarURI(
             String jarURI, Collection<String> allowedSchemes, boolean disallowRestrictedHosts) {
+        return Optional.ofNullable(
+                validateAndResolve(jarURI, allowedSchemes, disallowRestrictedHosts).error());
+    }
+
+    /**
+     * Like {@link #validateJarURI}, also returning the address the restricted-host policy checked.
+     */
+    public static Result validateAndResolve(
+            String jarURI, Collection<String> allowedSchemes, boolean disallowRestrictedHosts) {
         if (jarURI == null) {
-            return Optional.empty();
+            return Result.accepted();
         }
 
         URI uri;
         try {
             uri = new URI(jarURI);
         } catch (URISyntaxException e) {
-            return Optional.of("jarURI is not a valid URI: " + e.getMessage());
+            return Result.rejected("jarURI is not a valid URI: " + e.getMessage());
         }
 
         String scheme = uri.getScheme();
         if (scheme == null) {
-            return Optional.of("jarURI must include a scheme");
+            return Result.rejected("jarURI must include a scheme");
         }
 
         Set<String> normalizedAllowedSchemes =
@@ -60,7 +71,7 @@ public final class JarUriValidationUtils {
                         .map(s -> s.toLowerCase(Locale.ROOT))
                         .collect(Collectors.toSet());
         if (!normalizedAllowedSchemes.contains(scheme.toLowerCase(Locale.ROOT))) {
-            return Optional.of(
+            return Result.rejected(
                     String.format(
                             "jarURI scheme '%s' is not in the allowlist %s. Configure '%s' to extend the allowlist.",
                             scheme,
@@ -72,7 +83,7 @@ public final class JarUriValidationUtils {
                 && disallowRestrictedHosts) {
             String host = uri.getHost();
             if (host == null || host.isEmpty()) {
-                return Optional.of("jarURI must include a host for http/https schemes");
+                return Result.rejected("jarURI must include a host for http/https schemes");
             }
             InetAddress[] addresses;
             try {
@@ -80,16 +91,17 @@ public final class JarUriValidationUtils {
                 // multiple A/AAAA records.
                 addresses = InetAddress.getAllByName(host);
             } catch (UnknownHostException e) {
-                return Optional.of("jarURI host '" + host + "' cannot be resolved");
+                return Result.rejected("jarURI host '" + host + "' cannot be resolved");
             }
             for (InetAddress addr : addresses) {
                 if (isRestricted(addr)) {
-                    return Optional.of(
+                    return Result.rejected(
                             "jarURI host '" + host + "' resolves to a restricted address");
                 }
             }
+            return Result.acceptedAt(addresses[0]);
         }
-        return Optional.empty();
+        return Result.accepted();
     }
 
     private static boolean isRestricted(InetAddress addr) {
@@ -98,5 +110,20 @@ public final class JarUriValidationUtils {
                 || addr.isSiteLocalAddress()
                 || addr.isAnyLocalAddress()
                 || addr.isMulticastAddress();
+    }
+
+    /** Either {@code error} is set, or {@code checkedAddress} may be. */
+    public record Result(@Nullable String error, @Nullable InetAddress checkedAddress) {
+        private static Result rejected(String error) {
+            return new Result(error, null);
+        }
+
+        private static Result accepted() {
+            return new Result(null, null);
+        }
+
+        private static Result acceptedAt(InetAddress checkedAddress) {
+            return new Result(null, checkedAddress);
+        }
     }
 }
