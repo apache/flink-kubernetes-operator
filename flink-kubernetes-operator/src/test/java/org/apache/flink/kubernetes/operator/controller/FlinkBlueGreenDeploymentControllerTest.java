@@ -1174,7 +1174,7 @@ public class FlinkBlueGreenDeploymentControllerTest {
                 .getSpec()
                 .getFlinkConfiguration()
                 .put("state.backend.type", "rocksdb");
-        kubernetesClient.resource(rs.deployment).createOrReplace();
+        updateOnServer(rs.deployment);
         rs = reconcile(rs.deployment);
 
         assertValidationError(rs, "from hashmap to rocksdb", "CANONICAL");
@@ -1816,7 +1816,17 @@ public class FlinkBlueGreenDeploymentControllerTest {
         }
 
         template.setSpec(spec);
-        kubernetesClient.resource(blueGreenDeployment).createOrReplace();
+        updateOnServer(blueGreenDeployment);
+    }
+
+    /**
+     * Writes the resource to the mock server and keeps the version of the object in memory current,
+     * as JOSDK does with the resource it hands the controller: the controller updates it with
+     * optimistic locking.
+     */
+    private void updateOnServer(FlinkBlueGreenDeployment deployment) {
+        var stored = kubernetesClient.resource(deployment).createOrReplace();
+        deployment.getMetadata().setResourceVersion(stored.getMetadata().getResourceVersion());
     }
 
     private void simulateSpecChange(FlinkBlueGreenDeployment deployment, String customValue) {
@@ -2141,7 +2151,7 @@ public class FlinkBlueGreenDeploymentControllerTest {
 
         // Attempt to change to ADVANCED after initial deployment
         rs.deployment.getSpec().setTransitionMode(TransitionMode.ADVANCED);
-        kubernetesClient.resource(rs.deployment).createOrReplace();
+        updateOnServer(rs.deployment);
 
         rs = reconcile(rs.deployment);
 
