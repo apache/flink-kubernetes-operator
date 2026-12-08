@@ -60,14 +60,6 @@ under the License.
             <version>${project.version}</version>
         </dependency>
 
-        <!-- Added to every module by the parent's depend-on-okhttp4 profile, unused here -->
-        <dependency>
-            <groupId>com.squareup.okhttp3</groupId>
-            <artifactId>okhttp</artifactId>
-            <version>${okhttp.version}</version>
-            <scope>provided</scope>
-        </dependency>
-
         <!-- Add logging framework, to produce console output when running in the IDE. -->
         <!-- These dependencies are excluded from the application JAR by default. -->
         <dependency>
