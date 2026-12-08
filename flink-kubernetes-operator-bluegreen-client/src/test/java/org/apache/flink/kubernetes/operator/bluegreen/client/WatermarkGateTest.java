@@ -17,13 +17,20 @@
 
 package org.apache.flink.kubernetes.operator.bluegreen.client;
 
+import org.apache.flink.api.common.functions.RuntimeContext;
+import org.apache.flink.configuration.Configuration;
 import org.apache.flink.kubernetes.operator.api.bluegreen.BlueGreenDeploymentType;
 import org.apache.flink.kubernetes.operator.api.bluegreen.GateContext;
 import org.apache.flink.kubernetes.operator.api.bluegreen.GateContextOptions;
 import org.apache.flink.kubernetes.operator.api.bluegreen.GateKubernetesService;
 import org.apache.flink.kubernetes.operator.api.bluegreen.TransitionStage;
+import org.apache.flink.streaming.api.TimerService;
+import org.apache.flink.streaming.api.functions.ProcessFunction;
+import org.apache.flink.streaming.runtime.streamrecord.StreamRecord;
 import org.apache.flink.streaming.util.OneInputStreamOperatorTestHarness;
 import org.apache.flink.streaming.util.ProcessFunctionTestHarnesses;
+import org.apache.flink.util.Collector;
+import org.apache.flink.util.function.SerializableFunction;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -34,38 +41,36 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.function.Function;
 
 import static org.apache.flink.kubernetes.operator.api.bluegreen.GateContextOptions.TRANSITION_STAGE;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/** Unit tests for {@link WatermarkGateProcessFunction}. */
-public class WatermarkGateProcessFunctionTest {
+/**
+ * Unit tests for {@link WatermarkGate}, through the {@link WatermarkGateProcessFunction} holding
+ * it.
+ */
+public class WatermarkGateTest {
 
     private static final String TEST_NAMESPACE = "test-namespace";
     private static final String TEST_CONFIGMAP_NAME = "test-configmap";
     private static final long TEST_WATERMARK_VALUE = 1000L;
     private static final long TEST_TEARDOWN_DELAY = 5000L;
 
-    private TestWatermarkGateProcessFunction watermarkGateFunction;
-    private Function<TestMessage, Long> watermarkExtractor;
+    private TestWatermarkGate gate;
+    private SerializableFunction<TestMessage, Long> eventTime;
     private OneInputStreamOperatorTestHarness<TestMessage, TestMessage> testHarness;
 
     @BeforeEach
     void setUp() throws Exception {
-        watermarkExtractor = TestMessage::getTimestamp;
-        watermarkGateFunction =
-                new TestWatermarkGateProcessFunction(
-                        BlueGreenDeploymentType.BLUE,
-                        TEST_NAMESPACE,
-                        TEST_CONFIGMAP_NAME,
-                        watermarkExtractor);
+        eventTime = TestMessage::getTimestamp;
+        gate = new TestWatermarkGate(BlueGreenDeploymentType.BLUE);
 
-        testHarness = ProcessFunctionTestHarnesses.forProcessFunction(watermarkGateFunction);
+        testHarness = harness(gate, eventTime);
         testHarness.open();
     }
 
@@ -78,7 +83,7 @@ public class WatermarkGateProcessFunctionTest {
         Map<String, String> data =
                 createWatermarkData(TEST_WATERMARK_VALUE, WatermarkGateStage.WATERMARK_SET);
 
-        watermarkGateFunction.onContextUpdate(baseContext, data);
+        gate.onContextUpdate(baseContext, data);
 
         assertNotNull(getWatermarkContext());
         assertEquals(TEST_WATERMARK_VALUE, getWatermarkContext().getWatermarkToggleValue());
@@ -92,11 +97,11 @@ public class WatermarkGateProcessFunctionTest {
         GateContext baseContext = createBaseContext(TransitionStage.RUNNING, false);
         Map<String, String> initialData =
                 createWatermarkData(TEST_WATERMARK_VALUE, WatermarkGateStage.WATERMARK_SET);
-        watermarkGateFunction.onContextUpdate(baseContext, initialData);
+        gate.onContextUpdate(baseContext, initialData);
 
         Map<String, String> updatedData =
                 createWatermarkData(2000L, WatermarkGateStage.WAITING_FOR_WATERMARK);
-        watermarkGateFunction.onContextUpdate(baseContext, updatedData);
+        gate.onContextUpdate(baseContext, updatedData);
 
         assertEquals(2000L, getWatermarkContext().getWatermarkToggleValue());
         assertEquals(
@@ -110,7 +115,7 @@ public class WatermarkGateProcessFunctionTest {
         Map<String, String> configMapUpdate =
                 createWatermarkData(500L, WatermarkGateStage.WATERMARK_SET);
 
-        watermarkGateFunction.simulateConfigMapUpdate(configMapUpdate);
+        gate.simulateConfigMapUpdate(configMapUpdate);
 
         assertNotNull(getWatermarkContext());
         assertEquals(500L, getWatermarkContext().getWatermarkToggleValue());
@@ -149,7 +154,7 @@ public class WatermarkGateProcessFunctionTest {
 
         assertEquals(0, testHarness.extractOutputValues().size());
         assertTrue(
-                watermarkGateFunction.getLogMessages().stream()
+                gate.getLogMessages().stream()
                         .anyMatch(
                                 msg ->
                                         msg.startsWith(
@@ -167,7 +172,7 @@ public class WatermarkGateProcessFunctionTest {
         testHarness.processElement(message, TEST_WATERMARK_VALUE - 100);
 
         assertEquals(0, testHarness.extractOutputValues().size());
-        assertTrue(watermarkGateFunction.notifyWaitingForWatermarkCalled);
+        assertTrue(gate.notifyWaitingForWatermarkCalled);
     }
 
     @Test
@@ -201,8 +206,7 @@ public class WatermarkGateProcessFunctionTest {
     @Test
     void testProcessElementActivePassesEveryRecordWithoutStandby() throws Exception {
         // First deployment, or the deployment kept after an abort: nothing to share the stream with
-        watermarkGateFunction.onContextUpdate(
-                createBaseContext(TransitionStage.RUNNING, true), new HashMap<>());
+        gate.onContextUpdate(createBaseContext(TransitionStage.RUNNING, true), new HashMap<>());
         TestMessage noTimestamp = new TestMessage("no-timestamp", Long.MIN_VALUE);
 
         testHarness.processElement(noTimestamp, 0L);
@@ -235,7 +239,7 @@ public class WatermarkGateProcessFunctionTest {
 
         assertEquals(0, testHarness.extractOutputValues().size());
         assertTrue(
-                watermarkGateFunction.getLogMessages().stream()
+                gate.getLogMessages().stream()
                         .anyMatch(
                                 msg ->
                                         msg.startsWith(
@@ -253,7 +257,7 @@ public class WatermarkGateProcessFunctionTest {
 
         assertEquals(1, testHarness.extractOutputValues().size());
         assertEquals(message, testHarness.extractOutputValues().get(0));
-        assertTrue(watermarkGateFunction.updateWatermarkInConfigMapCalled);
+        assertTrue(gate.updateWatermarkInConfigMapCalled);
     }
 
     @Test
@@ -270,13 +274,10 @@ public class WatermarkGateProcessFunctionTest {
 
     @Test
     void testStandbyProposesToggleOnlyFromAWatermark() {
-        assertNull(
-                WatermarkGateProcessFunction.nextWatermarkToggleValue(
-                        Long.MIN_VALUE, TEST_TEARDOWN_DELAY));
+        assertNull(WatermarkGate.nextWatermarkToggleValue(Long.MIN_VALUE, TEST_TEARDOWN_DELAY));
         assertEquals(
                 TEST_WATERMARK_VALUE + TEST_TEARDOWN_DELAY,
-                WatermarkGateProcessFunction.nextWatermarkToggleValue(
-                        TEST_WATERMARK_VALUE, TEST_TEARDOWN_DELAY));
+                WatermarkGate.nextWatermarkToggleValue(TEST_WATERMARK_VALUE, TEST_TEARDOWN_DELAY));
     }
 
     @Test
@@ -284,7 +285,7 @@ public class WatermarkGateProcessFunctionTest {
         setupStandbyContext(null, WatermarkGateStage.WAITING_FOR_WATERMARK);
         // Another standby subtask already stored its toggle
         var configMap = new RecordingGateKubernetesService("1500");
-        watermarkGateFunction.writeTo(configMap);
+        gate.writeTo(configMap);
 
         testHarness.processWatermark(900L);
         testHarness.processElement(new TestMessage("a", 800L), 800L); // schedules the write
@@ -314,7 +315,7 @@ public class WatermarkGateProcessFunctionTest {
         setupActiveContext(
                 null, WatermarkGateStage.WAITING_FOR_WATERMARK, TransitionStage.TRANSITIONING);
         var configMap = new RecordingGateKubernetesService(null);
-        watermarkGateFunction.writeTo(configMap);
+        gate.writeTo(configMap);
 
         testHarness.processWatermark(900L);
         testHarness.processElement(new TestMessage("a", 800L), 800L); // schedules a write
@@ -328,11 +329,11 @@ public class WatermarkGateProcessFunctionTest {
     @Test
     void testStandbyNeverSignalsWaitingForTheToggle() throws Exception {
         setupStandbyContext(null, WatermarkGateStage.WATERMARK_NOT_SET);
-        watermarkGateFunction.onContextUpdate(
+        gate.onContextUpdate(
                 createBaseContext(TransitionStage.TRANSITIONING, false),
                 createWatermarkData(null, WatermarkGateStage.WATERMARK_NOT_SET));
         var configMap = new RecordingGateKubernetesService(null);
-        watermarkGateFunction.writeTo(configMap);
+        gate.writeTo(configMap);
 
         testHarness.processWatermark(900L);
         testHarness.processElement(new TestMessage("a", 800L), 800L); // schedules a write
@@ -347,7 +348,7 @@ public class WatermarkGateProcessFunctionTest {
     void testStandbySignalsTeardownOnlyFromTransitioning() throws Exception {
         setupStandbyContext(TEST_WATERMARK_VALUE, WatermarkGateStage.WATERMARK_SET);
         var configMap = new RecordingGateKubernetesService(null);
-        watermarkGateFunction.writeTo(configMap);
+        gate.writeTo(configMap);
 
         testHarness.processWatermark(TEST_WATERMARK_VALUE + 1);
         testHarness.processElement(new TestMessage("a", 0L), 0L); // past the toggle: schedules
@@ -371,11 +372,11 @@ public class WatermarkGateProcessFunctionTest {
         setupStandbyContext(TEST_WATERMARK_VALUE, WatermarkGateStage.WATERMARK_SET);
         long now = System.currentTimeMillis();
         testHarness.processElement(new TestMessage("old", TEST_WATERMARK_VALUE - 100), 0L);
-        assertFalse(watermarkGateFunction.isHandOverDone(now));
+        assertFalse(gate.isHandOverDone(now));
 
         testHarness.processWatermark(TEST_WATERMARK_VALUE + 1);
         testHarness.processElement(new TestMessage("new", TEST_WATERMARK_VALUE + 100), 0L);
-        assertTrue(watermarkGateFunction.isHandOverDone(now));
+        assertTrue(gate.isHandOverDone(now));
     }
 
     @Test
@@ -384,10 +385,8 @@ public class WatermarkGateProcessFunctionTest {
         long now = System.currentTimeMillis();
 
         // It never sees its watermark pass the toggle, but it has nothing left to emit either
-        assertFalse(watermarkGateFunction.isHandOverDone(now));
-        assertTrue(
-                watermarkGateFunction.isHandOverDone(
-                        now + WatermarkGateProcessFunction.IDLE_DONE_MS + 1_000));
+        assertFalse(gate.isHandOverDone(now));
+        assertTrue(gate.isHandOverDone(now + WatermarkGate.IDLE_DONE_MS + 1_000));
     }
 
     @Test
@@ -395,14 +394,12 @@ public class WatermarkGateProcessFunctionTest {
         setupStandbyContext(TEST_WATERMARK_VALUE, WatermarkGateStage.WATERMARK_SET);
         testHarness.processWatermark(TEST_WATERMARK_VALUE + 1);
         testHarness.processElement(new TestMessage("new", TEST_WATERMARK_VALUE + 100), 0L);
-        assertTrue(watermarkGateFunction.isHandOverDone(System.currentTimeMillis()));
+        assertTrue(gate.isHandOverDone(System.currentTimeMillis()));
 
         // The operator rewrites the ConfigMap without a toggle when the next transition starts
-        watermarkGateFunction.onContextUpdate(
+        gate.onContextUpdate(
                 createBaseContext(TransitionStage.INITIALIZING, false), new HashMap<>());
-        assertFalse(
-                watermarkGateFunction.isHandOverDone(
-                        System.currentTimeMillis() + WatermarkGateProcessFunction.IDLE_DONE_MS));
+        assertFalse(gate.isHandOverDone(System.currentTimeMillis() + WatermarkGate.IDLE_DONE_MS));
     }
 
     // ==================== Watermark Control Tests ====================
@@ -477,44 +474,120 @@ public class WatermarkGateProcessFunctionTest {
     }
 
     @Test
-    void testHandOverEmitsRecordsWithoutTimestampOnce() throws Exception {
-        // The extractor finds no timestamp on these records: they count as older than the toggle
-        Function<TestMessage, Long> noTimestamp = message -> null;
+    void testRecordWithoutEventTimeFailsOnBothSides() throws Exception {
+        // The job's function finds no event time on a record: neither side can place it
+        SerializableFunction<TestMessage, Long> noEventTime = message -> null;
         OneInputStreamOperatorTestHarness<TestMessage, TestMessage> outgoing =
-                handOverGate(BlueGreenDeploymentType.GREEN, noTimestamp);
+                handOverGate(BlueGreenDeploymentType.GREEN, noEventTime);
         OneInputStreamOperatorTestHarness<TestMessage, TestMessage> incoming =
-                handOverGate(BlueGreenDeploymentType.BLUE, noTimestamp);
-        TestMessage before = new TestMessage("before", 0L);
-        TestMessage after = new TestMessage("after", 0L);
+                handOverGate(BlueGreenDeploymentType.BLUE, noEventTime);
 
-        feed(TEST_WATERMARK_VALUE - 100, List.of(before), outgoing, incoming);
-        feed(TEST_WATERMARK_VALUE + 1, List.of(after), outgoing, incoming);
+        for (OneInputStreamOperatorTestHarness<TestMessage, TestMessage> side :
+                List.of(outgoing, incoming)) {
+            var error =
+                    assertThrows(
+                            IllegalArgumentException.class,
+                            () -> side.processElement(new TestMessage("record", 0L), 0L));
+            assertTrue(error.getMessage().contains("without an event time"), error.getMessage());
+            side.close();
+        }
+    }
 
-        assertEquals(List.of(before), outgoing.extractOutputValues());
-        assertEquals(List.of(after), incoming.extractOutputValues());
-        outgoing.close();
-        incoming.close();
+    @Test
+    void testRecordWithoutTimestampFailsEvenWithoutAStandby() throws Exception {
+        // The record's own timestamp is the event time, and this one has none
+        testHarness.close();
+        testHarness = harness(gate, null);
+        testHarness.open();
+        gate.onContextUpdate(createBaseContext(TransitionStage.RUNNING, true), new HashMap<>());
+
+        var error =
+                assertThrows(
+                        IllegalArgumentException.class,
+                        () ->
+                                testHarness.processElement(
+                                        new StreamRecord<>(new TestMessage("a", 1L))));
+        assertTrue(error.getMessage().contains("withTimestampAssigner"), error.getMessage());
     }
 
     // ==================== Factory Method Tests ====================
 
     @Test
     void testCreateFromFlinkConfig() {
-        Map<String, String> flinkConfig = new HashMap<>();
-        flinkConfig.put("bluegreen.active-deployment-type", "BLUE");
-        flinkConfig.put("kubernetes.namespace", "test-ns");
-        flinkConfig.put("bluegreen.configmap.name", "test-cm");
+        Configuration jobConfiguration = new Configuration();
+        jobConfiguration.setString("bluegreen.active-deployment-type", "BLUE");
+        jobConfiguration.setString("kubernetes.namespace", "test-ns");
+        jobConfiguration.setString("bluegreen.configmap.name", "test-cm");
 
-        WatermarkGateProcessFunction<String> function =
-                WatermarkGateProcessFunction.create(flinkConfig, s -> (long) s.length());
+        assertNotNull(WatermarkGate.create(jobConfiguration));
+        assertNotNull(WatermarkGateProcessFunction.create(jobConfiguration));
+        assertNotNull(
+                WatermarkGateProcessFunction.create(
+                        jobConfiguration, (String s) -> (long) s.length()));
+    }
 
-        assertNotNull(function);
+    @Test
+    void testCreateNamesTheMissingOperatorKey() {
+        Configuration jobConfiguration = new Configuration();
+        jobConfiguration.setString("bluegreen.active-deployment-type", "BLUE");
+        jobConfiguration.setString("kubernetes.namespace", "test-ns");
+
+        var error =
+                assertThrows(
+                        IllegalArgumentException.class,
+                        () -> WatermarkGate.create(jobConfiguration));
+        assertTrue(error.getMessage().contains("bluegreen.configmap.name"), error.getMessage());
+    }
+
+    @Test
+    void testGateNotOpenedByItsFunctionNamesTheMissingCall() throws Exception {
+        // A function of the job's own holding the gate, which forgets gate.open() in its open()
+        WatermarkGate unopened =
+                WatermarkGate.create(jobConfiguration(BlueGreenDeploymentType.BLUE));
+        OneInputStreamOperatorTestHarness<TestMessage, TestMessage> harness =
+                ProcessFunctionTestHarnesses.forProcessFunction(
+                        new ProcessFunction<TestMessage, TestMessage>() {
+                            @Override
+                            public void processElement(
+                                    TestMessage value, Context ctx, Collector<TestMessage> out)
+                                    throws Exception {
+                                if (unopened.shouldEmit(ctx.timestamp(), ctx.timerService())) {
+                                    out.collect(value);
+                                }
+                            }
+                        });
+        harness.open();
+
+        var error =
+                assertThrows(
+                        IllegalStateException.class,
+                        () -> harness.processElement(new TestMessage("a", 1L), 1L));
+        assertTrue(
+                error.getMessage().contains("gate.open(getRuntimeContext())"), error.getMessage());
+        harness.close();
+    }
+
+    @Test
+    void testRecordTimestampIsTheDefaultEventTime() throws Exception {
+        // Without a function for the event time, the record's own timestamp decides
+        testHarness.close();
+        testHarness = harness(gate, null);
+        testHarness.open();
+        setupActiveContext(TEST_WATERMARK_VALUE, WatermarkGateStage.WATERMARK_SET);
+        testHarness.processWatermark(TEST_WATERMARK_VALUE - 500);
+
+        TestMessage pastToggle = new TestMessage("past", TEST_WATERMARK_VALUE - 100);
+        testHarness.processElement(pastToggle, TEST_WATERMARK_VALUE + 50);
+        TestMessage beforeToggle = new TestMessage("before", TEST_WATERMARK_VALUE + 50);
+        testHarness.processElement(beforeToggle, TEST_WATERMARK_VALUE - 100);
+
+        assertEquals(List.of(pastToggle), testHarness.extractOutputValues());
     }
 
     @Test
     void testActiveLogsWhatItDoesOncePerChange() throws Exception {
         setupActiveContext(TEST_WATERMARK_VALUE, WatermarkGateStage.WATERMARK_SET);
-        watermarkGateFunction.getLogMessages().clear();
+        gate.getLogMessages().clear();
 
         // Records on both sides of the toggle, which this subtask passes or holds back
         testHarness.processWatermark(TEST_WATERMARK_VALUE - 500);
@@ -534,13 +607,13 @@ public class WatermarkGateProcessFunctionTest {
                                 + " subtask's watermark passes it",
                         "Passing every record, this subtask's watermark passed the watermark"
                                 + " toggle 1000"),
-                watermarkGateFunction.getLogMessages());
+                gate.getLogMessages());
     }
 
     @Test
     void testStandbyLogsWhatItDoesOncePerChange() throws Exception {
         setupStandbyContext(TEST_WATERMARK_VALUE, WatermarkGateStage.WATERMARK_SET);
-        watermarkGateFunction.getLogMessages().clear();
+        gate.getLogMessages().clear();
 
         testHarness.processWatermark(TEST_WATERMARK_VALUE - 500);
         for (int i = 0; i < 100; i++) {
@@ -559,7 +632,7 @@ public class WatermarkGateProcessFunctionTest {
                                 + " subtask's watermark passes it",
                         "Holding back every record, this subtask's watermark passed the"
                                 + " watermark toggle 1000"),
-                watermarkGateFunction.getLogMessages());
+                gate.getLogMessages());
     }
 
     // ==================== Helper Methods ====================
@@ -574,43 +647,37 @@ public class WatermarkGateProcessFunctionTest {
             throws Exception {
         GateContext baseContext = createBaseContext(gateStage, false);
         Map<String, String> data = createWatermarkData(watermarkToggleValue, stage);
-        watermarkGateFunction.onContextUpdate(baseContext, data);
+        gate.onContextUpdate(baseContext, data);
     }
 
     private void setupStandbyContext(Long watermarkToggleValue, WatermarkGateStage stage)
             throws Exception {
-        // Recreate function as GREEN (standby) deployment
-        watermarkGateFunction =
-                new TestWatermarkGateProcessFunction(
-                        BlueGreenDeploymentType.GREEN,
-                        TEST_NAMESPACE,
-                        TEST_CONFIGMAP_NAME,
-                        watermarkExtractor);
+        // Recreate the gate as the GREEN (standby) deployment's
+        gate = new TestWatermarkGate(BlueGreenDeploymentType.GREEN);
 
         testHarness.close();
-        testHarness = ProcessFunctionTestHarnesses.forProcessFunction(watermarkGateFunction);
+        testHarness = harness(gate, eventTime);
         testHarness.open();
 
         GateContext baseContext = createBaseContext(TransitionStage.RUNNING, false);
         Map<String, String> data = createWatermarkData(watermarkToggleValue, stage);
-        watermarkGateFunction.onContextUpdate(baseContext, data);
+        gate.onContextUpdate(baseContext, data);
     }
 
     private OneInputStreamOperatorTestHarness<TestMessage, TestMessage> handOverGate(
             BlueGreenDeploymentType deploymentType) throws Exception {
-        return handOverGate(deploymentType, watermarkExtractor);
+        return handOverGate(deploymentType, eventTime);
     }
 
     private OneInputStreamOperatorTestHarness<TestMessage, TestMessage> handOverGate(
-            BlueGreenDeploymentType deploymentType, Function<TestMessage, Long> extractor)
+            BlueGreenDeploymentType deploymentType,
+            SerializableFunction<TestMessage, Long> eventTime)
             throws Exception {
-        TestWatermarkGateProcessFunction function =
-                new TestWatermarkGateProcessFunction(
-                        deploymentType, TEST_NAMESPACE, TEST_CONFIGMAP_NAME, extractor);
+        TestWatermarkGate handOverGate = new TestWatermarkGate(deploymentType);
         OneInputStreamOperatorTestHarness<TestMessage, TestMessage> harness =
-                ProcessFunctionTestHarnesses.forProcessFunction(function);
+                harness(handOverGate, eventTime);
         harness.open();
-        function.onContextUpdate(
+        handOverGate.onContextUpdate(
                 createBaseContext(TransitionStage.TRANSITIONING, false),
                 createWatermarkData(TEST_WATERMARK_VALUE, WatermarkGateStage.WATERMARK_SET));
         return harness;
@@ -657,7 +724,7 @@ public class WatermarkGateProcessFunctionTest {
     }
 
     private WatermarkGateContext getWatermarkContext() {
-        return watermarkGateFunction.getCurrentWatermarkGateContext();
+        return gate.getCurrentWatermarkGateContext();
     }
 
     // ==================== Test Helper Classes ====================
@@ -723,26 +790,37 @@ public class WatermarkGateProcessFunctionTest {
         }
     }
 
-    /** Test implementation of WatermarkGateProcessFunction that captures method calls and state. */
-    private static class TestWatermarkGateProcessFunction
-            extends WatermarkGateProcessFunction<TestMessage> {
+    /** The keys the operator sets in the job's configuration, for the given deployment. */
+    private static Configuration jobConfiguration(BlueGreenDeploymentType deploymentType) {
+        Configuration jobConfiguration = new Configuration();
+        jobConfiguration.setString("bluegreen.active-deployment-type", deploymentType.toString());
+        jobConfiguration.setString("kubernetes.namespace", TEST_NAMESPACE);
+        jobConfiguration.setString("bluegreen.configmap.name", TEST_CONFIGMAP_NAME);
+        return jobConfiguration;
+    }
+
+    /** The ready-made function holding the gate, as a job would place it. */
+    private static OneInputStreamOperatorTestHarness<TestMessage, TestMessage> harness(
+            WatermarkGate gate, SerializableFunction<TestMessage, Long> eventTime)
+            throws Exception {
+        return ProcessFunctionTestHarnesses.forProcessFunction(
+                new WatermarkGateProcessFunction<>(gate, eventTime));
+    }
+
+    /** Test implementation of WatermarkGate that captures method calls and state. */
+    private static class TestWatermarkGate extends WatermarkGate {
         private final List<String> logMessages = new ArrayList<>();
         private GateContext mockBaseContext;
 
         public boolean notifyWaitingForWatermarkCalled = false;
         public boolean updateWatermarkInConfigMapCalled = false;
 
-        TestWatermarkGateProcessFunction(
-                BlueGreenDeploymentType blueGreenDeploymentType,
-                String namespace,
-                String configMapName,
-                Function<TestMessage, Long> watermarkExtractor) {
-            super(blueGreenDeploymentType, namespace, configMapName, watermarkExtractor);
+        TestWatermarkGate(BlueGreenDeploymentType blueGreenDeploymentType) {
+            super(jobConfiguration(blueGreenDeploymentType));
         }
 
         @Override
-        public void open(org.apache.flink.api.common.functions.OpenContext openContext)
-                throws Exception {
+        public void open(RuntimeContext runtimeContext) throws Exception {
             // Build a mock ConfigMap context representing a non-first deployment in RUNNING state.
             // isFirstDeployment=false ensures watermark values are read from data rather than
             // defaulted to 0.
@@ -777,19 +855,19 @@ public class WatermarkGateProcessFunctionTest {
 
         /** Override to capture the call without invoking Kubernetes. */
         @Override
-        protected void notifyWaitingForWatermark(Context ctx) {
+        protected void notifyWaitingForWatermark(TimerService timerService) {
             notifyWaitingForWatermarkCalled = true;
             if (writesTo != null) {
-                super.notifyWaitingForWatermark(ctx);
+                super.notifyWaitingForWatermark(timerService);
             }
         }
 
         /** Override to capture the call without invoking Kubernetes. */
         @Override
-        protected void updateWatermarkInConfigMap(Context ctx) {
+        protected void updateWatermarkInConfigMap(TimerService timerService) {
             updateWatermarkInConfigMapCalled = true;
             if (writesTo != null) {
-                super.updateWatermarkInConfigMap(ctx);
+                super.updateWatermarkInConfigMap(timerService);
             }
         }
 
@@ -798,8 +876,7 @@ public class WatermarkGateProcessFunctionTest {
         /** Performs the scheduled ConfigMap writes, against a recording service. */
         void writeTo(RecordingGateKubernetesService service) throws Exception {
             writesTo = service;
-            java.lang.reflect.Field field =
-                    GateProcessFunction.class.getDeclaredField("gateKubernetesService");
+            java.lang.reflect.Field field = Gate.class.getDeclaredField("gateKubernetesService");
             field.setAccessible(true);
             field.set(this, service);
         }
@@ -808,8 +885,7 @@ public class WatermarkGateProcessFunctionTest {
         public WatermarkGateContext getCurrentWatermarkGateContext() {
             try {
                 java.lang.reflect.Field field =
-                        WatermarkGateProcessFunction.class.getDeclaredField(
-                                "currentWatermarkGateContext");
+                        WatermarkGate.class.getDeclaredField("currentWatermarkGateContext");
                 field.setAccessible(true);
                 return (WatermarkGateContext) field.get(this);
             } catch (Exception e) {

@@ -88,7 +88,7 @@ public class BlueGreenTransitionUtils {
 
         upsertConfigMap(context, transitionDefaultMetadata);
 
-        // The keys WatermarkGateProcessFunction.create reads from the job's configuration
+        // The keys WatermarkGate.create reads from the job's configuration
         flinkDeployment
                 .getSpec()
                 .getFlinkConfiguration()

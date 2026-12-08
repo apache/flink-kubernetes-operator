@@ -17,13 +17,14 @@
 
 package org.apache.flink.kubernetes.operator.bluegreen.client;
 
-import org.apache.flink.api.common.functions.OpenContext;
+import org.apache.flink.api.common.functions.RuntimeContext;
+import org.apache.flink.configuration.ConfigOptions;
+import org.apache.flink.configuration.ReadableConfig;
 import org.apache.flink.kubernetes.operator.api.bluegreen.BlueGreenDeploymentType;
 import org.apache.flink.kubernetes.operator.api.bluegreen.GateContext;
 import org.apache.flink.kubernetes.operator.api.bluegreen.GateContextOptions;
 import org.apache.flink.kubernetes.operator.api.bluegreen.GateKubernetesService;
-import org.apache.flink.streaming.api.functions.ProcessFunction;
-import org.apache.flink.util.Collector;
+import org.apache.flink.streaming.api.TimerService;
 import org.apache.flink.util.Preconditions;
 
 import io.fabric8.kubernetes.api.model.ConfigMap;
@@ -43,9 +44,13 @@ import static org.apache.flink.kubernetes.operator.api.bluegreen.GateContextOpti
 import static org.apache.flink.kubernetes.operator.api.bluegreen.TransitionStage.CLEAR_TO_TEARDOWN;
 import static org.apache.flink.kubernetes.operator.api.bluegreen.TransitionStage.TRANSITIONING;
 
-/** Base class for ProcessFunction (streaming) based Gate implementations. */
-abstract class GateProcessFunction<I> extends ProcessFunction<I, I> implements Serializable {
-    private static final Logger logger = LoggerFactory.getLogger(GateProcessFunction.class);
+/**
+ * Base class of the gates. A gate follows the Blue/Green ConfigMap and performs its subtask's
+ * writes to it. It is not a Flink function itself: the function holding it opens it with its
+ * runtime context and asks it about every record, see {@link WatermarkGate}.
+ */
+abstract class Gate implements Serializable {
+    private static final Logger logger = LoggerFactory.getLogger(Gate.class);
 
     protected final BlueGreenDeploymentType blueGreenDeploymentType;
 
@@ -58,7 +63,7 @@ abstract class GateProcessFunction<I> extends ProcessFunction<I, I> implements S
     // the others through the informer before they look.
     private static final long WRITE_JITTER_MS = 2000L;
 
-    // Chosen per subtask in open(); the function object itself is shared by all subtasks.
+    // Chosen per subtask in open(); the gate object itself is shared by all subtasks.
     private long writeDelayMs = WRITE_DEDUP_DELAY_MS;
 
     // Processing time (ms) when a pending write was first requested; -1 means no write pending.
@@ -71,43 +76,60 @@ abstract class GateProcessFunction<I> extends ProcessFunction<I, I> implements S
     protected GateContext baseContext;
     private String namespace;
     private String configMapName;
+    private int subtaskIndex;
 
     protected abstract void onContextUpdate(GateContext baseContext, Map<String, String> data);
 
-    public GateProcessFunction(
-            BlueGreenDeploymentType blueGreenDeploymentType,
-            String namespace,
-            String configMapName) {
+    /**
+     * Reads from the job's configuration, {@code env.getConfiguration()}, what the operator sets on
+     * the deployments of a FlinkBlueGreenDeployment in the ADVANCED transition mode: the
+     * deployment's color (BLUE or GREEN), its namespace and the name of the ConfigMap the gates
+     * coordinate through. They stay the same for the deployment's lifetime: whether its gate is the
+     * active or the standby one is read from the ConfigMap as it changes.
+     */
+    Gate(ReadableConfig jobConfiguration) {
+        this.blueGreenDeploymentType =
+                BlueGreenDeploymentType.valueOf(
+                        requireConfigKey(jobConfiguration, "bluegreen.active-deployment-type"));
         Preconditions.checkArgument(
                 blueGreenDeploymentType == BlueGreenDeploymentType.BLUE
                         || blueGreenDeploymentType == BlueGreenDeploymentType.GREEN,
                 "Invalid deployment type: " + blueGreenDeploymentType);
-
-        this.blueGreenDeploymentType = blueGreenDeploymentType;
-        this.namespace = namespace;
-        this.configMapName = configMapName;
+        this.namespace = requireConfigKey(jobConfiguration, "kubernetes.namespace");
+        this.configMapName = requireConfigKey(jobConfiguration, "bluegreen.configmap.name");
     }
 
-    // Override open(OpenContext), not open(Configuration). Flink 2.x's RichFunction only invokes
-    // open(OpenContext); the deprecated open(Configuration) is no longer called (and was removed
-    // from AbstractRichFunction), so overriding it leaves baseContext uninitialized -> NPE in
-    // processElement. OpenContext exists in 1.19/1.20/2.x and is the invoked method in all three,
-    // so this override is correct across the Flink 1.x/2.x major boundary.
-    @Override
-    public void open(OpenContext openContext) throws Exception {
-        super.open(openContext);
+    private static String requireConfigKey(ReadableConfig config, String key) {
+        return config.getOptional(ConfigOptions.key(key).stringType().noDefaultValue())
+                .orElseThrow(
+                        () ->
+                                new IllegalArgumentException(
+                                        "The Blue/Green gate requires config key '"
+                                                + key
+                                                + "' to be set. The operator sets it on the"
+                                                + " deployments of a FlinkBlueGreenDeployment in"
+                                                + " the ADVANCED transition mode: pass the job's"
+                                                + " configuration, env.getConfiguration()."));
+    }
 
+    /**
+     * Opens the gate in a subtask: reads the ConfigMap, and follows it from then on. Call it from
+     * the open method of the function holding the gate.
+     */
+    public void open(RuntimeContext runtimeContext) throws Exception {
+        // Via getTaskInfo() rather than RuntimeContext.getIndexOfThisSubtask() directly, which
+        // Flink 2.x removed from RuntimeContext (present on TaskInfo in both 1.x and 2.x).
+        subtaskIndex = runtimeContext.getTaskInfo().getIndexOfThisSubtask();
         writeDelayMs = WRITE_DEDUP_DELAY_MS + ThreadLocalRandom.current().nextLong(WRITE_JITTER_MS);
         setKubernetesEnvironment();
         processConfigMap(gateKubernetesService.parseConfigMap());
     }
 
-    @Override
-    public void close() throws Exception {
+    /** Closes the gate. Call it from the close method of the function holding the gate. */
+    public void close() {
         if (gateKubernetesService != null) {
             gateKubernetesService.getKubernetesClient().close();
         }
-        super.close();
     }
 
     /**
@@ -115,31 +137,39 @@ abstract class GateProcessFunction<I> extends ProcessFunction<I, I> implements S
      * is already pending. The actual write is performed by {@link #maybePerformPendingWrite} on the
      * next element processed after the dedup delay has elapsed.
      */
-    protected final void scheduleWriteTimer(Context ctx) {
+    protected final void scheduleWrite(TimerService timerService) {
         if (pendingWriteSince < 0) {
-            pendingWriteSince = ctx.timerService().currentProcessingTime();
+            pendingWriteSince = timerService.currentProcessingTime();
         }
     }
 
-    protected abstract void processElementActive(
-            I value, ProcessFunction<I, I>.Context ctx, Collector<I> out)
+    protected abstract boolean shouldEmitActive(Long timestamp, TimerService timerService)
             throws IllegalAccessException;
 
-    protected abstract void processElementStandby(
-            I value, ProcessFunction<I, I>.Context ctx, Collector<I> out)
+    protected abstract boolean shouldEmitStandby(Long timestamp, TimerService timerService)
             throws IllegalAccessException;
 
-    @Override
-    public void processElement(I value, ProcessFunction<I, I>.Context ctx, Collector<I> out)
-            throws Exception {
-        maybePerformPendingWrite(ctx);
+    /**
+     * Whether this subtask writes a record. Call it for every record that reaches the gate.
+     *
+     * @param timestamp the record's event time in epoch milliseconds, the time the job's watermark
+     *     is built from
+     * @param timerService the timer service of the function holding the gate, for the current
+     *     watermark and processing time
+     */
+    public final boolean shouldEmit(Long timestamp, TimerService timerService) throws Exception {
+        if (baseContext == null) {
+            // open() reads the ConfigMap: a function holding the gate must call it first
+            throw new IllegalStateException(
+                    "The Blue/Green gate is not open: call gate.open(getRuntimeContext()) in the"
+                            + " open method of the function holding it.");
+        }
+        maybePerformPendingWrite(timerService);
         switch (baseContext.getOutputMode()) {
             case ACTIVE:
-                processElementActive(value, ctx, out);
-                break;
+                return shouldEmitActive(timestamp, timerService);
             case STANDBY:
-                processElementStandby(value, ctx, out);
-                break;
+                return shouldEmitStandby(timestamp, timerService);
             default:
                 String error = "Invalid OutputMode caught";
                 logger.error(error);
@@ -147,16 +177,16 @@ abstract class GateProcessFunction<I> extends ProcessFunction<I, I> implements S
         }
     }
 
-    private void maybePerformPendingWrite(Context ctx) throws Exception {
+    private void maybePerformPendingWrite(TimerService timerService) throws Exception {
         if (pendingWriteSince < 0) {
             return;
         }
-        long now = ctx.timerService().currentProcessingTime();
+        long now = timerService.currentProcessingTime();
         if (now - pendingWriteSince < writeDelayMs) {
             return;
         }
         pendingWriteSince = -1L;
-        boolean handled = handleScheduledWrite(ctx);
+        boolean handled = handleScheduledWrite(timerService);
         if (!handled && pendingClearToTeardown) {
             pendingClearToTeardown = false;
             if (baseContext.getGateStage() != CLEAR_TO_TEARDOWN) {
@@ -235,9 +265,9 @@ abstract class GateProcessFunction<I> extends ProcessFunction<I, I> implements S
         onContextUpdate(baseContext, filteredData);
     }
 
-    protected final void notifyClearToTeardown(Context ctx) {
+    protected final void notifyClearToTeardown(TimerService timerService) {
         pendingClearToTeardown = true;
-        scheduleWriteTimer(ctx);
+        scheduleWrite(timerService);
     }
 
     /**
@@ -245,7 +275,7 @@ abstract class GateProcessFunction<I> extends ProcessFunction<I, I> implements S
      * elapses. Returns {@code true} if the write was handled (base-class CLEAR_TO_TEARDOWN logic is
      * skipped), {@code false} to fall through.
      */
-    protected boolean handleScheduledWrite(Context ctx) throws Exception {
+    protected boolean handleScheduledWrite(TimerService timerService) throws Exception {
         return false;
     }
 
@@ -288,10 +318,6 @@ abstract class GateProcessFunction<I> extends ProcessFunction<I, I> implements S
     }
 
     private String subtaskPrefix() {
-        // Via getTaskInfo() rather than RuntimeContext.getIndexOfThisSubtask() directly, which
-        // Flink 2.x removed from RuntimeContext (present on TaskInfo in both 1.x and 2.x).
-        return "[BlueGreen Gate-"
-                + getRuntimeContext().getTaskInfo().getIndexOfThisSubtask()
-                + "]:";
+        return "[BlueGreen Gate-" + subtaskIndex + "]:";
     }
 }

@@ -184,13 +184,13 @@ In the `ADVANCED` transition mode the jobs of both deployments run a gate, an op
 The gates use two kinds of time:
 
 - **The job's watermark**, produced by its `WatermarkStrategy` (or the `WATERMARK FOR` clause in SQL), drives the gates. When the new deployment is ready, the old deployment's gate proposes its own watermark plus the deployment deletion delay as the cutover point. Every subtask of that gate may propose one, the first written to the ConfigMap wins and all of them use it. The old deployment stops writing once its watermark passes the cutover point, and the new deployment writes every record once its own watermark passes it. Until the cutover point is set, the old deployment writes every record, including those up to the job's out-of-orderness ahead of its watermark, so the deployment deletion delay must be at least that out-of-orderness, or the new deployment writes those records again. `ADVANCED` therefore rejects a resource that leaves the delay unset; `0ms` is only right for a job whose event times never go backwards.
-- **Each record's timestamp**, read by the extractor the job passes to the gate, decides who writes the record until then: the old deployment writes records older than the cutover point, the new deployment the rest.
+- **Each record's event time**, by default the timestamp the job's `WatermarkStrategy` assigned it (see [The Event Time](#the-event-time)), decides who writes the record until then: the old deployment writes records older than the cutover point, the new deployment the rest.
 
 What this gives you:
 
 - Every record that arrives within the job's watermark is written exactly once.
 - Late records are written by the old deployment before the crossing and by the new deployment after it. Only late records arriving right around the crossing can be written twice or dropped, because the watermarks of the two jobs do not advance in lockstep.
-- A record without a timestamp, for which the extractor returns `null`, counts as older than the cutover point: the old deployment writes it before the crossing, the new deployment after.
+- Every record must have an event time: the gates place each record on one side of the cutover point by it, so a record without one fails the job, with a message saying how to give it one.
 
 Both kinds of time must be the same event time: the extracted timestamp must be the epoch milliseconds of the time the watermark is built from. The gates never use the wall clock. A job without event-time watermarks never gets a cutover point, and the transition is aborted once the gate timeout expires.
 
@@ -243,25 +243,37 @@ and place the gate in the job, in front of the operator that writes the records:
 
 ```java
 StreamExecutionEnvironment env = StreamExecutionEnvironment.getExecutionEnvironment();
-events.process(
-                WatermarkGateProcessFunction.create(
-                        env.getConfiguration().toMap(), (MyEvent event) -> event.getEventTime()))
+events.process(WatermarkGateProcessFunction.create(env.getConfiguration()))
         .name("BlueGreen-Gate")
         .uid("bluegreen-gate")
         .sinkTo(sink);
 ```
 
-`WatermarkGateProcessFunction` is in `org.apache.flink.kubernetes.operator.bluegreen.client`. The operator sets the keys the gate needs in the job's configuration, from which `create` reads them: `bluegreen.active-deployment-type`, `bluegreen.configmap.name` and `kubernetes.namespace`. `ReadableConfig.toMap()` exists from Flink 1.19 on, on older versions cast the configuration to `Configuration` first. Outside a `FlinkBlueGreenDeployment` the keys are missing and `create` throws, so a job that also runs as a plain deployment can skip the gate when `bluegreen.configmap.name` is absent.
+`WatermarkGateProcessFunction` is in `org.apache.flink.kubernetes.operator.bluegreen.client`. The operator sets the keys the gate needs in the job's configuration, from which `create` reads them: `bluegreen.active-deployment-type`, `bluegreen.configmap.name` and `kubernetes.namespace`. They stay the same for the deployment's lifetime, while whether its gate is the active or the standby one is read from the ConfigMap as it changes. Outside a `FlinkBlueGreenDeployment` the keys are missing and `create` throws, so a job that also runs as a plain deployment can skip the gate when `bluegreen.configmap.name` is absent.
 
 A job in the `ADVANCED` mode without a gate never hands over: no gate reports to the controller, and the transition is aborted once the gate timeout expires. The gate timeout is configured with the other blue/green options in the resource's `configuration`, listed under [Configuration](#configuration). It must be longer than the deployment deletion delay, which the cutover point includes.
 
-### The Extractor
+### The Event Time
 
-The extractor returns the epoch milliseconds of a record's event time, the time the job's watermark is built from, or `null` for a record without one. The value is used as it is, without unit conversion: a field in microseconds or seconds must be converted. The extractor is shipped to the TaskManagers with the gate, so it must be serializable: `create` takes a `WatermarkExtractor<T>`, which makes a lambda or method reference passed to it serializable, while a class implementing it may only hold serializable fields.
+The gate compares each record's event time, in epoch milliseconds, with the cutover point. By default that is the record's timestamp, as the job's `WatermarkStrategy` assigned it: the same time the watermark is built from. For records whose timestamp is not their event time, pass a function returning it:
+
+```java
+WatermarkGateProcessFunction.create(env.getConfiguration(), (MyEvent event) -> event.getEventTime())
+```
+
+The value is used as it is, without unit conversion: a field in microseconds or seconds must be converted. The function is a Flink `SerializableFunction`, shipped to the TaskManagers with the gate, so a class implementing it may only hold serializable fields.
 
 ### Gate Placement
 
-The gate belongs in front of the operator that writes the records: for a sink with a committer, the sink's writer, not the committer behind it. Placed there, it decides for every record that is written. A job with several sinks places it where the stream fans out to them.
+The gate can sit anywhere in the job: the operators before it process every record, so they build their state from all of them, and the operators after it see only the records this deployment writes. It usually belongs right in front of the operator that writes the records: for a sink with a committer, the sink's writer, not the committer behind it. Placed there, it decides for every record that is written. A job with several sinks places it where the stream fans out to them.
+
+A function the job already has can hold the gate itself, as a `WatermarkGate`: created from the job's configuration with `WatermarkGate.create(env.getConfiguration())`, opened in the function's `open` with `gate.open(getRuntimeContext())`, closed in its `close`, and asked about every record:
+
+```java
+if (gate.shouldEmit(ctx.timestamp(), ctx.timerService())) {
+    out.collect(result);
+}
+```
 
 With the same parallelism as the operator behind it, Flink chains the gate to that operator, so the gate costs no extra serialization. `process` takes the job's default parallelism, so a writer with a parallelism of its own needs the gate set to the same.
 

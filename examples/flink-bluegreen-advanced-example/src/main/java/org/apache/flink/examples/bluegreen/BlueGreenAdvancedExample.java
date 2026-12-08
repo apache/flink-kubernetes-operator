@@ -98,9 +98,7 @@ public class BlueGreenAdvancedExample {
                 .setParallelism(1)
                 .uid("events")
                 .rebalance()
-                .process(
-                        WatermarkGateProcessFunction.create(
-                                env.getConfiguration().toMap(), (Event event) -> event.eventTime))
+                .process(WatermarkGateProcessFunction.create(env.getConfiguration()))
                 .name("BlueGreen-Gate")
                 .uid("bluegreen-gate")
                 .sinkTo(sink)
