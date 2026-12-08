@@ -82,10 +82,10 @@ abstract class Gate implements Serializable {
 
     /**
      * Reads from the job's configuration, {@code env.getConfiguration()}, what the operator sets on
-     * the deployments of a FlinkBlueGreenDeployment in the ADVANCED transition mode: the
-     * deployment's color (BLUE or GREEN), its namespace and the name of the ConfigMap the gates
-     * coordinate through. They stay the same for the deployment's lifetime: whether its gate is the
-     * active or the standby one is read from the ConfigMap as it changes.
+     * the deployments of a FlinkBlueGreenDeployment with the gate enabled: the deployment's color
+     * (BLUE or GREEN), its namespace and the name of the ConfigMap the gates coordinate through.
+     * They stay the same for the deployment's lifetime: whether its gate is the active or the
+     * standby one is read from the ConfigMap as it changes.
      */
     Gate(ReadableConfig jobConfiguration) {
         this.blueGreenDeploymentType =
@@ -107,9 +107,9 @@ abstract class Gate implements Serializable {
                                         "The Blue/Green gate requires config key '"
                                                 + key
                                                 + "' to be set. The operator sets it on the"
-                                                + " deployments of a FlinkBlueGreenDeployment in"
-                                                + " the ADVANCED transition mode: pass the job's"
-                                                + " configuration, env.getConfiguration()."));
+                                                + " deployments of a FlinkBlueGreenDeployment with"
+                                                + " the gate enabled: pass the job's configuration,"
+                                                + " env.getConfiguration()."));
     }
 
     /**

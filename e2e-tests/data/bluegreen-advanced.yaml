@@ -21,7 +21,8 @@ kind: FlinkBlueGreenDeployment
 metadata:
   name: bg-advanced-example
 spec:
-  transitionMode: ADVANCED
+  gate:
+    enabled: true
   configuration:
     # Added to the watermark to set the cutover point, so it is event time: 10s is 100 records of
     # the job, which must be more than its 2s watermark bound.

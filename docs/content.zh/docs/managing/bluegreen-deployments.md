@@ -37,14 +37,14 @@ A `FlinkBlueGreenDeployment` runs a Flink application as two alternating deploym
 - **Safe rollback capability**: the previous version keeps running until the new one proves itself, and a failed upgrade is aborted without touching the serving deployment.
 - **Validation before the switch**: a new deployment becomes active only after it has been observed running and stable.
 
-How the two deployments hand over is set by `spec.transitionMode`. The default, `BASIC`, switches at the deployment level: once the new deployment is stable the old one is retired, and while both run they write the same records. `ADVANCED` switches at the record level: a gate in both jobs decides which of them writes each record, so the hand-over neither duplicates nor drops the records that arrive within the job's watermark. It is described under [Advanced Transition Mode](#advanced-transition-mode). The mode is fixed at the first deployment: changing it later is rejected.
+By default a transition switches at the deployment level: once the new deployment is stable the old one is retired, and while both run they write the same records. With `spec.gate.enabled` it switches at the record level instead: a gate in both jobs decides which of them writes each record, so the hand-over neither duplicates nor drops the records that arrive within the job's watermark. Such gated transitions are described under [Gated Transitions](#gated-transitions). The gate is enabled or not at the first deployment: changing it later is rejected.
 
 ## Requirements
 
 - **Application Mode**: blue/green deployments manage application clusters, so the template must define a `spec.job`, as described under [Application Mode]({{< ref "docs/deployment/overview#application-mode" >}}).
 - **State handoff**: for every upgrade mode except `stateless` the transition hands the state over through a savepoint, so checkpointing and a savepoint directory (`state.savepoints.dir`) must be configured just like for regular [stateful upgrades]({{< ref "docs/managing/job-management#upgrades" >}}). This currently applies to `last-state` as well.
 - **Savepoint format**: the transition savepoint is taken in the format set by `kubernetes.operator.savepoint.format.type`, `CANONICAL` by default. On Flink 2.x, operators using the async state API cannot take a canonical savepoint: the attempt fails the job over, the transition fails with an error that names the setting, and such a job needs `NATIVE`. A native savepoint can only be restored with the state backend that took it, so a transition that changes `state.backend.type` is rejected while the format is `NATIVE`. Changing the format itself is patched onto the running deployment, without a transition.
-- **ADVANCED transition mode**: further requirements, among them a gate in the job's code and event-time watermarks, are listed under [ADVANCED Requirements](#advanced-requirements).
+- **Gated transitions**: further requirements, among them a gate in the job's code and event-time watermarks, are listed under [Gate Requirements](#gate-requirements).
 
 ## Creating a Blue/Green Deployment
 
@@ -146,7 +146,7 @@ Changes that arrive while a transition is already running are applied to the inc
 
 The resource materializes as up to two child `FlinkDeployment` resources named `<name>-blue` and `<name>-green`, each a complete Flink cluster with the standard object tree shown in the [Deployment Overview]({{< ref "docs/deployment/overview" >}}). In steady state only the active child exists, during transitions both do. The children are owned by the blue/green resource, so deleting it removes both together with everything below them. They are managed entirely by the controller and should not be edited directly, manual changes are overwritten when the controller next reconciles the template.
 
-In the `ADVANCED` transition mode the resource also owns a ConfigMap named `<name>-configmap`, through which the controller and the gates in the two jobs coordinate the hand-over, described under [Advanced Transition Mode](#advanced-transition-mode).
+With the gate enabled the resource also owns a ConfigMap named `<name>-configmap`, through which the controller and the gates in the two jobs coordinate the hand-over, described under [Gated Transitions](#gated-transitions).
 
 For reaching the Flink Web UI and REST API there are two ingress layers, both created only while the operator manages ingress resources (`kubernetes.operator.ingress.manage`, enabled by default):
 
@@ -167,23 +167,23 @@ If the grace period expires first, the transition is aborted:
 
 The abort mechanism ensures that a failed deployment does not disrupt production traffic, while everything needed to investigate what went wrong with the attempted deployment stays in place.
 
-In the `ADVANCED` transition mode the gate adds a deadline of its own and one more step to an abort, both covered under [Aborts](#aborts).
+A gated transition adds a deadline of its own and one more step to an abort, both covered under [Aborts](#aborts).
 
 Recovery is then an ordinary next upgrade: inspect the suspended child for the root cause, correct the template, and apply it. The next spec change starts a fresh transition that redeploys the same color from the corrected spec.
 
-## Advanced Transition Mode
+## Gated Transitions
 
 {{< hint warning >}}
-Like blue/green deployments as a whole, the `ADVANCED` transition mode is experimental.
+Like blue/green deployments as a whole, gated transitions are experimental.
 {{< /hint >}}
 
-In the `ADVANCED` transition mode the jobs of both deployments run a gate, an operator the job places in front of the operator that writes its output. Both jobs read the same input, so every record reaches both gates, and the gates decide which of the two jobs writes it. The jobs coordinate through the resource's ConfigMap, and the controller retires the old deployment only once its gate has handed everything over.
+In a gated transition the jobs of both deployments run a gate, an operator the job places in front of the operator that writes its output. Both jobs read the same input, so every record reaches both gates, and the gates decide which of the two jobs writes it. The jobs coordinate through the resource's ConfigMap, and the controller retires the old deployment only once its gate has handed everything over.
 
 ### How the Hand-Over Works
 
 The gates use two kinds of time:
 
-- **The job's watermark**, produced by its `WatermarkStrategy` (or the `WATERMARK FOR` clause in SQL), drives the gates. When the new deployment is ready, the old deployment's gate proposes its own watermark plus the deployment deletion delay as the cutover point. Every subtask of that gate may propose one, the first written to the ConfigMap wins and all of them use it. The old deployment stops writing once its watermark passes the cutover point, and the new deployment writes every record once its own watermark passes it. Until the cutover point is set, the old deployment writes every record, including those up to the job's out-of-orderness ahead of its watermark, so the deployment deletion delay must be at least that out-of-orderness, or the new deployment writes those records again. `ADVANCED` therefore rejects a resource that leaves the delay unset; `0ms` is only right for a job whose event times never go backwards.
+- **The job's watermark**, produced by its `WatermarkStrategy` (or the `WATERMARK FOR` clause in SQL), drives the gates. When the new deployment is ready, the old deployment's gate proposes its own watermark plus the deployment deletion delay as the cutover point. Every subtask of that gate may propose one, the first written to the ConfigMap wins and all of them use it. The old deployment stops writing once its watermark passes the cutover point, and the new deployment writes every record once its own watermark passes it. Until the cutover point is set, the old deployment writes every record, including those up to the job's out-of-orderness ahead of its watermark, so the deployment deletion delay must be at least that out-of-orderness, or the new deployment writes those records again. With the gate enabled, a resource that leaves the delay unset is therefore rejected; `0ms` is only right for a job whose event times never go backwards.
 - **Each record's event time**, by default the timestamp the job's `WatermarkStrategy` assigned it (see [The Event Time](#the-event-time)), decides who writes the record until then: the old deployment writes records older than the cutover point, the new deployment the rest.
 
 What this gives you:
@@ -207,9 +207,9 @@ The gate phase, from the moment the new deployment is ready until every subtask 
 - Before the cutover point is set, the old deployment was still writing every record and simply carries on.
 - Once it is set, the old deployment had left the records from it on to the new one, which may not have written or committed them. The old deployment is therefore redeployed from the savepoint the new deployment started from, through its `savepointRedeployNonce`, so those records are written again. Records written since the transition started may be written twice.
 
-### ADVANCED Requirements
+### Gate Requirements
 
-- **Java 17**: the gate client is compiled to Java 17 bytecode, so the job must run on Java 17: on Java 11 it fails with `UnsupportedClassVersionError` as soon as it loads the gate. `BASIC` deployments are not affected.
+- **Java 17**: the gate client is compiled to Java 17 bytecode, so the job must run on Java 17: on Java 11 it fails with `UnsupportedClassVersionError` as soon as it loads the gate. Deployments without the gate are not affected.
 - **Event-time watermarks**: the cutover point and both crossings come from the job's watermark.
 - **An explicit deployment deletion delay**: `kubernetes.operator.bluegreen.deployment-deletion.delay` must be set, to at least the job's maximum out-of-orderness, see [How the Hand-Over Works](#how-the-hand-over-works). A resource that leaves it unset is rejected.
 - **The `savepoint` or `last-state` upgrade mode**: the new deployment must start from the transition savepoint of the old one, and an abort after the cutover point redeploys the old deployment from it. `stateless` is rejected. On Flink 2.x, a job using the async state API needs that savepoint in the native format, see [Requirements](#requirements).
@@ -218,22 +218,23 @@ The gate phase, from the moment the new deployment is ready until every subtask 
 
 ### Enabling It
 
-Set the transition mode and the deployment deletion delay:
+Enable the gate and set the deployment deletion delay:
 
 ```yaml
 apiVersion: flink.apache.org/v1beta1
 kind: FlinkBlueGreenDeployment
 metadata:
-  name: advanced-bg-example
+  name: gated-bg-example
 spec:
-  transitionMode: ADVANCED
+  gate:
+    enabled: true
   configuration:
     # At least the job's maximum out-of-orderness
     kubernetes.operator.bluegreen.deployment-deletion.delay: "10s"
     kubernetes.operator.bluegreen.gate.timeout: "10 min"
   template:
     spec:
-      # the template as in the BASIC example
+      # the template as in the first example
       job:
         jarURI: local:///opt/flink/usrlib/my-job.jar
         upgradeMode: savepoint
@@ -251,7 +252,7 @@ events.process(WatermarkGateProcessFunction.create(env.getConfiguration()))
 
 `WatermarkGateProcessFunction` is in `org.apache.flink.kubernetes.operator.bluegreen.client`. The operator sets the keys the gate needs in the job's configuration, from which `create` reads them: `bluegreen.active-deployment-type`, `bluegreen.configmap.name` and `kubernetes.namespace`. They stay the same for the deployment's lifetime, while whether its gate is the active or the standby one is read from the ConfigMap as it changes. Outside a `FlinkBlueGreenDeployment` the keys are missing and `create` throws, so a job that also runs as a plain deployment can skip the gate when `bluegreen.configmap.name` is absent.
 
-A job in the `ADVANCED` mode without a gate never hands over: no gate reports to the controller, and the transition is aborted once the gate timeout expires. The gate timeout is configured with the other blue/green options in the resource's `configuration`, listed under [Configuration](#configuration). It must be longer than the deployment deletion delay, which the cutover point includes.
+With the gate enabled, a job that does not place one never hands over: no gate reports to the controller, and the transition is aborted once the gate timeout expires. The gate timeout is configured with the other blue/green options in the resource's `configuration`, listed under [Configuration](#configuration). It must be longer than the deployment deletion delay, which the cutover point includes.
 
 ### The Event Time
 
@@ -285,8 +286,8 @@ Blue/green behavior is configured on the resource itself, in the `configuration`
 |--------------------------------------------------------------------|---------|--------------------------------------------------------------------------------------------|
 | `kubernetes.operator.bluegreen.abort.grace-period`                 | 10 min  | Maximum time the new deployment is given to become stable before the transition is aborted |
 | `kubernetes.operator.bluegreen.reconciliation.reschedule-interval` | 15 s    | How often the controller re-checks progress during savepointing and transitions            |
-| `kubernetes.operator.bluegreen.deployment-deletion.delay`          | 0 ms    | Extra time the old deployment is kept running after the new one becomes stable. Required in `ADVANCED` mode, where it must be at least the job's maximum out-of-orderness: see [How the Hand-Over Works](#how-the-hand-over-works) |
-| `kubernetes.operator.bluegreen.gate.timeout`                       | (none)  | `ADVANCED` mode only: maximum time the gate is given to hand over once the new deployment is ready, the abort grace period when unset. Must be longer than the deployment deletion delay |
+| `kubernetes.operator.bluegreen.deployment-deletion.delay`          | 0 ms    | Extra time the old deployment is kept running after the new one becomes stable. Required with the gate enabled, and then at least the job's maximum out-of-orderness: see [How the Hand-Over Works](#how-the-hand-over-works) |
+| `kubernetes.operator.bluegreen.gate.timeout`                       | (none)  | With the gate enabled only: maximum time the gate is given to hand over once the new deployment is ready, the abort grace period when unset. Must be longer than the deployment deletion delay |
 
 The same options are listed with their formal defaults under [Blue/Green Deployment Configuration]({{< ref "docs/deployment/configuration#bluegreen-configuration" >}}).
 
@@ -298,7 +299,7 @@ Everything that drives a transition is kept in the status subresource: the trans
 
 The operator exports blue/green metrics alongside its other resource metrics: how many resources sit in each transition state and job status per namespace, and counters for failed transitions. They are covered under [Metrics]({{< ref "docs/operations/metrics#flinkbluegreendeployment-lifecycle-metrics" >}}).
 
-In the `ADVANCED` transition mode every gate subtask also reports the `bluegreenGateHandOverDone` gauge as a job metric, described under [Teardown](#teardown).
+In a gated transition every gate subtask also reports the `bluegreenGateHandOverDone` gauge as a job metric, described under [Teardown](#teardown).
 
 ## Events
 
@@ -307,10 +308,10 @@ The blue/green resource itself does not emit Kubernetes events, failures surface
 ## Limitations
 
 - Only application clusters are supported: the template must define a `spec.job`. Session Mode is not supported.
-- In the `BASIC` transition mode both jobs process and emit the same records during the overlap, so delivery across the transition is at-least-once. The `ADVANCED` mode coordinates the two jobs record by record instead.
-- The `ADVANCED` gate is placed in the job's code, on a `DataStream`: SQL jobs that write through `INSERT INTO` cannot use the `ADVANCED` mode.
-- In the `ADVANCED` mode, late records arriving right around the crossing of the cutover point can be written twice or dropped, and an abort after the cutover point may write records twice.
-- In the `ADVANCED` mode, a restart of the new deployment after the transition compares records with the cutover point again until its watermark passes it, so late records older than the cutover point that arrive in between are dropped.
+- Without the gate both jobs process and emit the same records during the overlap, so delivery across the transition is at-least-once. Gated transitions coordinate the two jobs record by record instead.
+- The gate is placed in the job's code, on a `DataStream`: SQL jobs that write through `INSERT INTO` cannot enable it.
+- In a gated transition, late records arriving right around the crossing of the cutover point can be written twice or dropped, and an abort after the cutover point may write records twice.
+- With the gate enabled, a restart of the new deployment after the transition compares records with the cutover point again until its watermark passes it, so late records older than the cutover point that arrive in between are dropped.
 - The state handoff is currently always savepoint-based: `last-state` transitions also take a savepoint instead of reusing the latest checkpoint information.
 - Suspend requests are deferred while a transition is in progress.
 - A Flink 2.x job using the async state API takes only native savepoints, so a transition cannot change its state backend.

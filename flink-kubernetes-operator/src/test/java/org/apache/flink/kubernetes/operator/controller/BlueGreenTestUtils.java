@@ -20,12 +20,12 @@ package org.apache.flink.kubernetes.operator.controller;
 import org.apache.flink.configuration.CheckpointingOptions;
 import org.apache.flink.configuration.TaskManagerOptions;
 import org.apache.flink.kubernetes.operator.api.FlinkBlueGreenDeployment;
-import org.apache.flink.kubernetes.operator.api.bluegreen.TransitionMode;
 import org.apache.flink.kubernetes.operator.api.bluegreen.TransitionStage;
 import org.apache.flink.kubernetes.operator.api.spec.FlinkBlueGreenDeploymentSpec;
 import org.apache.flink.kubernetes.operator.api.spec.FlinkDeploymentSpec;
 import org.apache.flink.kubernetes.operator.api.spec.FlinkDeploymentTemplateSpec;
 import org.apache.flink.kubernetes.operator.api.spec.FlinkVersion;
+import org.apache.flink.kubernetes.operator.api.spec.GateSpec;
 import org.apache.flink.kubernetes.operator.api.spec.JobManagerSpec;
 import org.apache.flink.kubernetes.operator.api.spec.JobSpec;
 import org.apache.flink.kubernetes.operator.api.spec.JobState;
@@ -57,7 +57,7 @@ public class BlueGreenTestUtils {
     public static final String IMAGE_POLICY = "IfNotPresent";
     private static final int DEFAULT_DELETION_DELAY_VALUE = 500;
 
-    public static FlinkBlueGreenDeployment buildAdvancedDeployment(
+    public static FlinkBlueGreenDeployment buildGatedDeployment(
             String name,
             String namespace,
             FlinkVersion version,
@@ -86,7 +86,7 @@ public class BlueGreenTestUtils {
                                 .initialSavepointPath(initialSavepointPath)
                                 .build());
 
-        bgDeploymentSpec.setTransitionMode(TransitionMode.ADVANCED);
+        bgDeploymentSpec.setGate(new GateSpec(true));
         deployment.setSpec(bgDeploymentSpec);
         return deployment;
     }
@@ -164,6 +164,6 @@ public class BlueGreenTestUtils {
                 FlinkDeploymentTemplateSpec.builder().spec(flinkDeploymentSpec).build();
 
         return new FlinkBlueGreenDeploymentSpec(
-                configuration, null, TransitionMode.BASIC, flinkDeploymentTemplateSpec);
+                configuration, null, null, flinkDeploymentTemplateSpec);
     }
 }

@@ -19,7 +19,6 @@ package org.apache.flink.kubernetes.operator.reconciler.diff;
 
 import org.apache.flink.annotation.Experimental;
 import org.apache.flink.kubernetes.operator.api.bluegreen.BlueGreenDiffType;
-import org.apache.flink.kubernetes.operator.api.bluegreen.TransitionMode;
 import org.apache.flink.kubernetes.operator.api.diff.DiffType;
 import org.apache.flink.kubernetes.operator.api.spec.FlinkBlueGreenDeploymentSpec;
 import org.apache.flink.kubernetes.operator.api.spec.FlinkDeploymentSpec;
@@ -27,6 +26,8 @@ import org.apache.flink.kubernetes.operator.api.spec.JobState;
 import org.apache.flink.kubernetes.operator.api.spec.KubernetesDeploymentMode;
 
 import lombok.NonNull;
+
+import static org.apache.flink.kubernetes.operator.utils.bluegreen.BlueGreenTransitionUtils.isGateEnabled;
 
 /**
  * Diff class for comparing FlinkBlueGreenDeploymentSpec objects. Provides specialized comparison
@@ -58,16 +59,9 @@ public class FlinkBlueGreenDeploymentSpecDiff {
      * @return BlueGreenDiffType indicating the type of difference found
      */
     public BlueGreenDiffType compare() {
-        // transitionMode is immutable after initial deployment. Treat null as BASIC (the default)
-        // so that explicitly setting transitionMode: BASIC on an existing deployment is not
-        // rejected.
-        TransitionMode leftMode =
-                left.getTransitionMode() != null ? left.getTransitionMode() : TransitionMode.BASIC;
-        TransitionMode rightMode =
-                right.getTransitionMode() != null
-                        ? right.getTransitionMode()
-                        : TransitionMode.BASIC;
-        if (leftMode != rightMode) {
+        // gate.enabled is immutable after the initial deployment. A missing gate counts as
+        // disabled, so that explicitly disabling it on an existing deployment is not rejected.
+        if (isGateEnabled(left) != isGateEnabled(right)) {
             return BlueGreenDiffType.IMMUTABLE_FIELD_CHANGED;
         }
 

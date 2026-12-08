@@ -22,18 +22,15 @@ import org.apache.flink.kubernetes.operator.api.FlinkDeployment;
 import org.apache.flink.kubernetes.operator.api.bluegreen.BlueGreenDeploymentType;
 import org.apache.flink.kubernetes.operator.api.bluegreen.GateContextOptions;
 import org.apache.flink.kubernetes.operator.api.bluegreen.GateMetrics;
-import org.apache.flink.kubernetes.operator.api.bluegreen.TransitionMode;
 import org.apache.flink.kubernetes.operator.api.bluegreen.TransitionStage;
+import org.apache.flink.kubernetes.operator.api.spec.FlinkBlueGreenDeploymentSpec;
 import org.apache.flink.kubernetes.operator.api.spec.UpgradeMode;
 import org.apache.flink.kubernetes.operator.api.status.FlinkBlueGreenDeploymentState;
 import org.apache.flink.kubernetes.operator.controller.bluegreen.BlueGreenContext;
 
 import io.fabric8.kubernetes.api.model.ConfigMap;
-import lombok.SneakyThrows;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-
-import javax.naming.OperationNotSupportedException;
 
 import java.util.Map;
 import java.util.Optional;
@@ -58,15 +55,14 @@ public class BlueGreenTransitionUtils {
     // The WATERMARK gate's cutover point (WatermarkGateContext.WATERMARK_TOGGLE_VALUE)
     private static final String WATERMARK_TOGGLE_VALUE = "watermark-toggle-value";
 
-    @SneakyThrows
-    public static TransitionMode getTransitionMode(BlueGreenContext context) {
-        TransitionMode transitionMode = context.getBgDeployment().getSpec().getTransitionMode();
+    /** Whether the deployment's transitions go through the gate, see {@code spec.gate}. */
+    public static boolean isGateEnabled(BlueGreenContext context) {
+        return isGateEnabled(context.getBgDeployment().getSpec());
+    }
 
-        if (transitionMode == null) {
-            throw new OperationNotSupportedException("Please specify the TransitionMode");
-        }
-
-        return transitionMode;
+    /** Whether the transitions of a deployment with this spec go through the gate. */
+    public static boolean isGateEnabled(FlinkBlueGreenDeploymentSpec spec) {
+        return spec.getGate() != null && spec.getGate().isEnabled();
     }
 
     public static void prepareTransitionMetadata(
@@ -74,7 +70,7 @@ public class BlueGreenTransitionUtils {
             BlueGreenDeploymentType blueGreenDeploymentType,
             FlinkDeployment flinkDeployment,
             boolean isFirstDeployment) {
-        if (TransitionMode.ADVANCED != getTransitionMode(context)) {
+        if (!isGateEnabled(context)) {
             return;
         }
 
@@ -102,12 +98,12 @@ public class BlueGreenTransitionUtils {
     }
 
     /**
-     * Moves an ADVANCED transition out of INITIALIZING once the new deployment is ready.
+     * Moves a gated transition out of INITIALIZING once the new deployment is ready.
      *
      * @return {@code true} if the gate phase started, i.e. the stage moved to TRANSITIONING
      */
     public static boolean moveToFirstTransitionStage(BlueGreenContext context) {
-        if (TransitionMode.ADVANCED != getTransitionMode(context)) {
+        if (!isGateEnabled(context)) {
             return false;
         }
 
@@ -135,7 +131,7 @@ public class BlueGreenTransitionUtils {
 
     public static boolean isClearToTeardown(BlueGreenContext context) {
 
-        if (TransitionMode.ADVANCED == getTransitionMode(context)) {
+        if (isGateEnabled(context)) {
             ConfigMap configMap = getConfigMap(context);
             String stage = configMap.getData().get(TRANSITION_STAGE.getLabel());
 
@@ -160,7 +156,7 @@ public class BlueGreenTransitionUtils {
     public static void resetGateOnAbort(
             BlueGreenContext context, FlinkBlueGreenDeploymentState previousState) {
 
-        if (TransitionMode.ADVANCED != getTransitionMode(context)) {
+        if (!isGateEnabled(context)) {
             return;
         }
 
@@ -182,7 +178,7 @@ public class BlueGreenTransitionUtils {
     public static void updateTransitionStageFromJobStatus(
             BlueGreenContext context, JobStatus jobStatus) {
 
-        if (TransitionMode.ADVANCED != getTransitionMode(context)) {
+        if (!isGateEnabled(context)) {
             return;
         }
 
@@ -238,10 +234,10 @@ public class BlueGreenTransitionUtils {
     /**
      * Whether every gate subtask of the standby reports that it has nothing left to emit ({@link
      * GateMetrics#HAND_OVER_DONE}). The first standby subtask past the toggle sets
-     * CLEAR_TO_TEARDOWN, but the others may still owe records. Always true outside ADVANCED mode.
+     * CLEAR_TO_TEARDOWN, but the others may still owe records. Always true without the gate.
      */
     public static boolean isHandOverDone(BlueGreenContext context, FlinkDeployment standby) {
-        if (TransitionMode.ADVANCED != getTransitionMode(context)) {
+        if (!isGateEnabled(context)) {
             return true;
         }
         var name = standby.getMetadata().getName();
@@ -277,13 +273,13 @@ public class BlueGreenTransitionUtils {
     }
 
     /**
-     * Validates the configuration of a deployment in the ADVANCED transition mode: the deployment
-     * deletion delay must be set explicitly, the gate timeout must be longer than that delay, and
-     * the upgrade mode other than STATELESS. Returns an error message if it is invalid, or {@link
-     * Optional#empty()} if it is valid.
+     * Validates the configuration of a deployment whose transitions go through the gate: the
+     * deployment deletion delay must be set explicitly, the gate timeout must be longer than that
+     * delay, and the upgrade mode other than STATELESS. Returns an error message if it is invalid,
+     * or {@link Optional#empty()} if it is valid.
      */
-    public static Optional<String> validateAdvancedModeConfig(BlueGreenContext context) {
-        if (TransitionMode.ADVANCED != getTransitionMode(context)) {
+    public static Optional<String> validateGateConfig(BlueGreenContext context) {
+        if (!isGateEnabled(context)) {
             return Optional.empty();
         }
 
@@ -294,7 +290,7 @@ public class BlueGreenTransitionUtils {
         if (configuration == null
                 || !configuration.containsKey(BLUEGREEN_DEPLOYMENT_DELETION_DELAY.key())) {
             return Optional.of(
-                    "[BlueGreen] ADVANCED mode requires "
+                    "[BlueGreen] The gate requires "
                             + BLUEGREEN_DEPLOYMENT_DELETION_DELAY.key()
                             + " to be set: the cutover point is the old deployment's watermark plus"
                             + " this delay, so it must be at least the job's maximum"
@@ -322,7 +318,7 @@ public class BlueGreenTransitionUtils {
         var job = context.getBgDeployment().getSpec().getTemplate().getSpec().getJob();
         if (job != null && job.getUpgradeMode() == UpgradeMode.STATELESS) {
             return Optional.of(
-                    "[BlueGreen] ADVANCED mode needs the SAVEPOINT or LAST_STATE upgrade mode, not"
+                    "[BlueGreen] The gate needs the SAVEPOINT or LAST_STATE upgrade mode, not"
                             + " STATELESS: the new deployment must start from the transition"
                             + " savepoint of the one it replaces, and an abort after the cutover"
                             + " point redeploys the survivor from it. Otherwise data loss may"

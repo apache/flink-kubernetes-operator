@@ -104,7 +104,7 @@ public class FlinkBlueGreenDeploymentController implements Reconciler<FlinkBlueG
         List<EventSource<?, FlinkBlueGreenDeployment>> eventSources = new ArrayList<>();
         eventSources.add(EventSourceUtils.getBlueGreenFlinkDeploymentInformerEventSource(context));
 
-        // Advanced (FLIP-504): also watch the gate ConfigMap as a secondary resource.
+        // Gated transitions (FLIP-504): also watch the gate ConfigMap as a secondary resource.
         InformerEventSourceConfiguration<ConfigMap> configMapConfig =
                 InformerEventSourceConfiguration.from(
                                 ConfigMap.class, FlinkBlueGreenDeployment.class)

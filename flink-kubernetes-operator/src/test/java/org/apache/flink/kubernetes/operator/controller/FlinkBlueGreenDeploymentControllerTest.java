@@ -30,13 +30,13 @@ import org.apache.flink.kubernetes.operator.api.bluegreen.BlueGreenDeploymentTyp
 import org.apache.flink.kubernetes.operator.api.bluegreen.GateContext;
 import org.apache.flink.kubernetes.operator.api.bluegreen.GateContextOptions;
 import org.apache.flink.kubernetes.operator.api.bluegreen.GateOutputMode;
-import org.apache.flink.kubernetes.operator.api.bluegreen.TransitionMode;
 import org.apache.flink.kubernetes.operator.api.bluegreen.TransitionStage;
 import org.apache.flink.kubernetes.operator.api.spec.ConfigObjectNode;
 import org.apache.flink.kubernetes.operator.api.spec.FlinkBlueGreenDeploymentSpec;
 import org.apache.flink.kubernetes.operator.api.spec.FlinkDeploymentSpec;
 import org.apache.flink.kubernetes.operator.api.spec.FlinkDeploymentTemplateSpec;
 import org.apache.flink.kubernetes.operator.api.spec.FlinkVersion;
+import org.apache.flink.kubernetes.operator.api.spec.GateSpec;
 import org.apache.flink.kubernetes.operator.api.spec.IngressSpec;
 import org.apache.flink.kubernetes.operator.api.spec.JobManagerSpec;
 import org.apache.flink.kubernetes.operator.api.spec.JobSpec;
@@ -1949,7 +1949,6 @@ public class FlinkBlueGreenDeploymentControllerTest {
                                 .initialSavepointPath(initialSavepointPath)
                                 .build());
 
-        bgDeploymentSpec.setTransitionMode(TransitionMode.BASIC);
         deployment.setSpec(bgDeploymentSpec);
         return deployment;
     }
@@ -1991,7 +1990,7 @@ public class FlinkBlueGreenDeploymentControllerTest {
                 FlinkDeploymentTemplateSpec.builder().spec(flinkDeploymentSpec).build();
 
         return new FlinkBlueGreenDeploymentSpec(
-                configuration, null, TransitionMode.BASIC, flinkDeploymentTemplateSpec);
+                configuration, null, null, flinkDeploymentTemplateSpec);
     }
 
     // ==================== Ingress Helper Methods ====================
@@ -2133,12 +2132,12 @@ public class FlinkBlueGreenDeploymentControllerTest {
         assertIngressPointsToService(GREEN_CLUSTER_ID + REST_SVC_NAME_SUFFIX);
     }
 
-    // ==================== ADVANCED Mode Infrastructure Tests ====================
+    // ==================== Gate Infrastructure Tests ====================
 
     @ParameterizedTest
     @MethodSource("org.apache.flink.kubernetes.operator.TestUtils#flinkVersions")
-    public void verifyTransitionModeChangeRejected(FlinkVersion flinkVersion) throws Exception {
-        // Start as BASIC
+    public void verifyGateEnabledChangeRejected(FlinkVersion flinkVersion) throws Exception {
+        // Start without the gate
         var deployment =
                 buildSessionCluster(
                         TEST_DEPLOYMENT_NAME,
@@ -2149,24 +2148,24 @@ public class FlinkBlueGreenDeploymentControllerTest {
         var rs = executeBasicDeployment(flinkVersion, deployment, true, null);
         var lastReconciledSpec = rs.reconciledStatus.getLastReconciledSpec();
 
-        // Attempt to change to ADVANCED after initial deployment
-        rs.deployment.getSpec().setTransitionMode(TransitionMode.ADVANCED);
+        // Attempt to enable the gate after the initial deployment
+        rs.deployment.getSpec().setGate(new GateSpec(true));
         updateOnServer(rs.deployment);
 
         rs = reconcile(rs.deployment);
 
-        assertValidationError(rs, "transitionMode cannot be changed");
+        assertValidationError(rs, "spec.gate.enabled cannot be changed");
         // Spec should be reverted to last reconciled
         assertEquals(lastReconciledSpec, rs.reconciledStatus.getLastReconciledSpec());
     }
 
     @ParameterizedTest
     @MethodSource("org.apache.flink.kubernetes.operator.TestUtils#flinkVersions")
-    public void verifyAdvancedModeConfigInvalidAtInitiationRejected(FlinkVersion flinkVersion)
+    public void verifyGateConfigInvalidAtInitiationRejected(FlinkVersion flinkVersion)
             throws Exception {
-        // ADVANCED mode rejects the STATELESS upgrade mode
+        // The gate rejects the STATELESS upgrade mode
         var deployment =
-                buildAdvancedSessionCluster(
+                buildGatedSessionCluster(
                         TEST_DEPLOYMENT_NAME,
                         TEST_NAMESPACE,
                         flinkVersion,
@@ -2188,17 +2187,17 @@ public class FlinkBlueGreenDeploymentControllerTest {
 
     @ParameterizedTest
     @MethodSource("org.apache.flink.kubernetes.operator.TestUtils#flinkVersions")
-    public void verifyAdvancedModeConfigInvalidAtTransitionRejected(FlinkVersion flinkVersion)
+    public void verifyGateConfigInvalidAtTransitionRejected(FlinkVersion flinkVersion)
             throws Exception {
-        // Deploy with correct ADVANCED config
+        // Deploy with a correct gate config
         var deployment =
-                buildAdvancedSessionCluster(
+                buildGatedSessionCluster(
                         TEST_DEPLOYMENT_NAME,
                         TEST_NAMESPACE,
                         flinkVersion,
                         null,
                         UpgradeMode.SAVEPOINT);
-        var rs = executeAdvancedDeployment(deployment);
+        var rs = executeGatedDeployment(deployment);
         var lastReconciledSpec = rs.reconciledStatus.getLastReconciledSpec();
 
         // Trigger a TRANSITION with a deletion delay as long as the gate timeout
@@ -2215,15 +2214,15 @@ public class FlinkBlueGreenDeploymentControllerTest {
 
     @ParameterizedTest
     @MethodSource("org.apache.flink.kubernetes.operator.TestUtils#flinkVersions")
-    public void verifyAdvancedModeConfigMapCreation(FlinkVersion flinkVersion) throws Exception {
+    public void verifyGateConfigMapCreation(FlinkVersion flinkVersion) throws Exception {
         var deployment =
-                buildAdvancedSessionCluster(
+                buildGatedSessionCluster(
                         TEST_DEPLOYMENT_NAME,
                         TEST_NAMESPACE,
                         flinkVersion,
                         null,
                         UpgradeMode.SAVEPOINT);
-        var rs = executeAdvancedDeployment(deployment);
+        var rs = executeGatedDeployment(deployment);
 
         // Verify ConfigMap is created with correct schema
         ConfigMap configMap =
@@ -2248,17 +2247,17 @@ public class FlinkBlueGreenDeploymentControllerTest {
 
     @ParameterizedTest
     @MethodSource("org.apache.flink.kubernetes.operator.TestUtils#flinkVersions")
-    public void verifyAdvancedModeStageProgression(FlinkVersion flinkVersion) throws Exception {
+    public void verifyGateStageProgression(FlinkVersion flinkVersion) throws Exception {
         var deployment =
-                buildAdvancedSessionCluster(
+                buildGatedSessionCluster(
                         TEST_DEPLOYMENT_NAME,
                         TEST_NAMESPACE,
                         flinkVersion,
                         null,
                         UpgradeMode.SAVEPOINT);
-        var rs = executeAdvancedDeployment(deployment);
+        var rs = executeGatedDeployment(deployment);
 
-        // After executeAdvancedDeployment, should be in RUNNING state
+        // After executeGatedDeployment, should be in RUNNING state
         assertEquals(
                 TransitionStage.RUNNING,
                 BlueGreenTestUtils.getCurrentConfigMapStage(context, TEST_DEPLOYMENT_NAME));
@@ -2268,9 +2267,9 @@ public class FlinkBlueGreenDeploymentControllerTest {
 
     @ParameterizedTest
     @MethodSource("org.apache.flink.kubernetes.operator.TestUtils#flinkVersions")
-    public void verifyAdvancedModeBlocking(FlinkVersion flinkVersion) throws Exception {
+    public void verifyGateBlocking(FlinkVersion flinkVersion) throws Exception {
         var deployment =
-                buildAdvancedSessionCluster(
+                buildGatedSessionCluster(
                         TEST_DEPLOYMENT_NAME,
                         TEST_NAMESPACE,
                         flinkVersion,
@@ -2278,7 +2277,7 @@ public class FlinkBlueGreenDeploymentControllerTest {
                         UpgradeMode.SAVEPOINT);
 
         // Complete first deployment
-        var rs = executeAdvancedDeployment(deployment);
+        var rs = executeGatedDeployment(deployment);
         assertEquals(
                 FlinkBlueGreenDeploymentState.ACTIVE_BLUE, rs.reconciledStatus.getBlueGreenState());
 
@@ -2372,10 +2371,10 @@ public class FlinkBlueGreenDeploymentControllerTest {
 
     @ParameterizedTest
     @MethodSource("org.apache.flink.kubernetes.operator.TestUtils#flinkVersions")
-    public void verifyAdvancedModeSuspendCompletes(FlinkVersion flinkVersion) throws Exception {
+    public void verifyGateSuspendCompletes(FlinkVersion flinkVersion) throws Exception {
         var rs =
-                executeAdvancedDeployment(
-                        buildAdvancedSessionCluster(
+                executeGatedDeployment(
+                        buildGatedSessionCluster(
                                 TEST_DEPLOYMENT_NAME,
                                 TEST_NAMESPACE,
                                 flinkVersion,
@@ -2390,7 +2389,7 @@ public class FlinkBlueGreenDeploymentControllerTest {
         simulateSuccessfulSuspend(getFlinkDeployments().get(0));
         rs = reconcile(rs.deployment);
 
-        // The parent finishes suspending, like in BASIC mode, instead of failing every
+        // The parent finishes suspending, like without the gate, instead of failing every
         // reconciliation once its child has stopped
         assertEquals(JobStatus.SUSPENDED, rs.reconciledStatus.getJobStatus().getState());
         assertEquals(
@@ -2399,10 +2398,10 @@ public class FlinkBlueGreenDeploymentControllerTest {
 
     @ParameterizedTest
     @MethodSource("org.apache.flink.kubernetes.operator.TestUtils#flinkVersions")
-    public void verifyAdvancedModeGateTimeoutAborts(FlinkVersion flinkVersion) throws Exception {
+    public void verifyGateTimeoutAborts(FlinkVersion flinkVersion) throws Exception {
         var gateTimeoutMs = 2000;
         var deployment =
-                buildAdvancedSessionCluster(
+                buildGatedSessionCluster(
                         TEST_DEPLOYMENT_NAME,
                         TEST_NAMESPACE,
                         flinkVersion,
@@ -2412,7 +2411,7 @@ public class FlinkBlueGreenDeploymentControllerTest {
                 .getSpec()
                 .getConfiguration()
                 .put(BLUEGREEN_GATE_TIMEOUT.key(), String.valueOf(gateTimeoutMs));
-        var rs = executeAdvancedDeployment(deployment);
+        var rs = executeGatedDeployment(deployment);
 
         // Trigger a Blue->Green transition and let Green become ready
         simulateChangeInSpec(rs.deployment, "green-config", 0, null);
@@ -2466,17 +2465,17 @@ public class FlinkBlueGreenDeploymentControllerTest {
 
     @ParameterizedTest
     @MethodSource("org.apache.flink.kubernetes.operator.TestUtils#flinkVersions")
-    public void verifyAdvancedModeAbortsWhenAGateSubtaskNeverFinishes(FlinkVersion flinkVersion)
+    public void verifyGateAbortsWhenASubtaskNeverFinishes(FlinkVersion flinkVersion)
             throws Exception {
         var deployment =
-                buildAdvancedSessionCluster(
+                buildGatedSessionCluster(
                         TEST_DEPLOYMENT_NAME,
                         TEST_NAMESPACE,
                         flinkVersion,
                         null,
                         UpgradeMode.SAVEPOINT);
         deployment.getSpec().getConfiguration().put(BLUEGREEN_GATE_TIMEOUT.key(), "2000");
-        var rs = executeAdvancedDeployment(deployment);
+        var rs = executeGatedDeployment(deployment);
 
         simulateChangeInSpec(rs.deployment, "green-config", 0, null);
         rs = handleSavepoint(rs);
@@ -2507,15 +2506,15 @@ public class FlinkBlueGreenDeploymentControllerTest {
 
     @ParameterizedTest
     @MethodSource("org.apache.flink.kubernetes.operator.TestUtils#flinkVersions")
-    public void verifyAdvancedModeAbortResetsGate(FlinkVersion flinkVersion) throws Exception {
+    public void verifyGateAbortResetsGate(FlinkVersion flinkVersion) throws Exception {
         var deployment =
-                buildAdvancedSessionCluster(
+                buildGatedSessionCluster(
                         TEST_DEPLOYMENT_NAME,
                         TEST_NAMESPACE,
                         flinkVersion,
                         null,
                         UpgradeMode.SAVEPOINT);
-        var rs = executeAdvancedDeployment(deployment);
+        var rs = executeGatedDeployment(deployment);
 
         // Trigger a Blue->Green transition; Green never becomes ready
         simulateChangeInSpec(rs.deployment, "green-config", 0, null);
@@ -2546,17 +2545,17 @@ public class FlinkBlueGreenDeploymentControllerTest {
 
     @ParameterizedTest
     @MethodSource("org.apache.flink.kubernetes.operator.TestUtils#flinkVersions")
-    public void verifyAdvancedModeAbortAfterTheCutoverRedeploysBlue(FlinkVersion flinkVersion)
+    public void verifyGateAbortAfterTheCutoverRedeploysBlue(FlinkVersion flinkVersion)
             throws Exception {
         var deployment =
-                buildAdvancedSessionCluster(
+                buildGatedSessionCluster(
                         TEST_DEPLOYMENT_NAME,
                         TEST_NAMESPACE,
                         flinkVersion,
                         null,
                         UpgradeMode.SAVEPOINT);
         deployment.getSpec().getConfiguration().put(BLUEGREEN_GATE_TIMEOUT.key(), "2000");
-        var rs = executeAdvancedDeployment(deployment);
+        var rs = executeGatedDeployment(deployment);
 
         // Blue is savepointed and Green starts from that savepoint
         simulateChangeInSpec(rs.deployment, "green-config", 0, null);
@@ -2586,15 +2585,15 @@ public class FlinkBlueGreenDeploymentControllerTest {
 
     @ParameterizedTest
     @MethodSource("org.apache.flink.kubernetes.operator.TestUtils#flinkVersions")
-    public void verifyAdvancedModeJobStatusMapping(FlinkVersion flinkVersion) throws Exception {
+    public void verifyGateJobStatusMapping(FlinkVersion flinkVersion) throws Exception {
         var deployment =
-                buildAdvancedSessionCluster(
+                buildGatedSessionCluster(
                         TEST_DEPLOYMENT_NAME,
                         TEST_NAMESPACE,
                         flinkVersion,
                         null,
                         UpgradeMode.SAVEPOINT);
-        var rs = executeAdvancedDeployment(deployment);
+        var rs = executeGatedDeployment(deployment);
 
         // Test JobStatus.RUNNING -> TransitionStage.RUNNING
         assertEquals(
@@ -2619,9 +2618,9 @@ public class FlinkBlueGreenDeploymentControllerTest {
                 BlueGreenTestUtils.getCurrentConfigMapStage(context, TEST_DEPLOYMENT_NAME));
     }
 
-    // ==================== ADVANCED Mode Helper Methods ====================
+    // ==================== Gate Helper Methods ====================
 
-    private FlinkBlueGreenDeployment buildAdvancedSessionCluster(
+    private FlinkBlueGreenDeployment buildGatedSessionCluster(
             String name,
             String namespace,
             FlinkVersion version,
@@ -2629,7 +2628,7 @@ public class FlinkBlueGreenDeploymentControllerTest {
             UpgradeMode upgradeMode) {
         var deployment =
                 buildSessionCluster(name, namespace, version, initialSavepointPath, upgradeMode);
-        deployment.getSpec().setTransitionMode(TransitionMode.ADVANCED);
+        deployment.getSpec().setGate(new GateSpec(true));
         // The gate timeout falls back to the 1 ms abort grace period set by buildSessionCluster,
         // keep the gate wait open unless a test shortens it
         deployment.getSpec().getConfiguration().put(BLUEGREEN_GATE_TIMEOUT.key(), "60000");
@@ -2658,7 +2657,7 @@ public class FlinkBlueGreenDeploymentControllerTest {
     }
 
     private TestingFlinkBlueGreenDeploymentController.BlueGreenReconciliationResult
-            executeAdvancedDeployment(FlinkBlueGreenDeployment deployment) throws Exception {
+            executeGatedDeployment(FlinkBlueGreenDeployment deployment) throws Exception {
         kubernetesClient.resource(deployment).createOrReplace();
         var rs = reconcile(deployment); // Initialize
         rs = reconcile(rs.deployment); // Transition to Blue

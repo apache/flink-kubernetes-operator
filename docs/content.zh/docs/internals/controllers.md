@@ -354,10 +354,10 @@ Four details refine the cycle:
 - An abort of the very first deployment falls back to `INITIALIZING_BLUE`, there is no previous active environment yet.
 - Finalization reschedules immediately, so a spec change that arrived mid-transition is picked up on the very next pass.
 
-The `ADVANCED` transition mode adds a gate phase to the transitioning state, coordinated with the gates in the two jobs through the resource's ConfigMap. Its user-visible behavior is documented under [Blue/Green Deployments → Advanced Transition Mode]({{< ref "docs/managing/bluegreen-deployments#advanced-transition-mode" >}}):
+A gated transition adds a gate phase to the transitioning state, coordinated with the gates in the two jobs through the resource's ConfigMap. Its user-visible behavior is documented under [Blue/Green Deployments → Gated Transitions]({{< ref "docs/managing/bluegreen-deployments#gated-transitions" >}}):
 
 ```
- TRANSITIONING_TO_GREEN, ADVANCED
+ TRANSITIONING_TO_GREEN, gate enabled
    ├─ Green ready ─────────────► the ConfigMap stage moves to TRANSITIONING, abortTimestamp
    │                             re-armed from the gate timeout
    ├─ CLEAR_TO_TEARDOWN ───────► written by the first Blue gate subtask past the cutover
@@ -392,4 +392,4 @@ Blue/green spec changes are classified into a diff type of their own, evaluated 
 
 ### Secondary Resources
 
-The controller watches what it owns: the Blue and Green child `FlinkDeployment` resources through an informer with owner-reference mapping, so any status change on a child triggers a reconciliation, the gate ConfigMap in the `ADVANCED` transition mode, and, when operator ingress management is enabled, the single active Ingress it maintains. Completing a transition repoints that Ingress from the old environment's REST service to the new one. With ingress management disabled, traffic switching is left to external tooling.
+The controller watches what it owns: the Blue and Green child `FlinkDeployment` resources through an informer with owner-reference mapping, so any status change on a child triggers a reconciliation, the gate ConfigMap when the gate is enabled, and, when operator ingress management is enabled, the single active Ingress it maintains. Completing a transition repoints that Ingress from the old environment's REST service to the new one. With ingress management disabled, traffic switching is left to external tooling.

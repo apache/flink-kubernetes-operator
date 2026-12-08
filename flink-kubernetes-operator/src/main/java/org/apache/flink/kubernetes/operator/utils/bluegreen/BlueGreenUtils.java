@@ -208,7 +208,7 @@ public class BlueGreenUtils {
     }
 
     /**
-     * Gets the gate timeout for an ADVANCED transition, falling back to the abort grace period when
+     * Gets the gate timeout for a gated transition, falling back to the abort grace period when
      * unset.
      *
      * @param context the Blue/Green transition context
@@ -220,8 +220,8 @@ public class BlueGreenUtils {
     }
 
     /**
-     * Re-arms the abort timestamp for the gate phase of an ADVANCED transition, which starts once
-     * the new deployment is ready.
+     * Re-arms the abort timestamp for the gate phase of a gated transition, which starts once the
+     * new deployment is ready.
      *
      * @param context the Blue/Green transition context
      */

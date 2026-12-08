@@ -31,9 +31,9 @@ import java.util.Map;
 import java.util.Objects;
 
 /**
- * The gate of a job deployed by a FlinkBlueGreenDeployment in the ADVANCED transition mode, which
- * decides from each record's event time whether this deployment writes it. A function the job
- * already has can hold it, in front of the operator that writes the records:
+ * The gate of a job deployed by a FlinkBlueGreenDeployment with the gate enabled, which decides
+ * from each record's event time whether this deployment writes it. A function the job already has
+ * can hold it, in front of the operator that writes the records:
  *
  * <pre>{@code
  * class Enrich extends ProcessFunction<Event, Event> {

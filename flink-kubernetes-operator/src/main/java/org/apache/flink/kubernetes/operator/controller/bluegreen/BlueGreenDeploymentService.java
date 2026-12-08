@@ -23,7 +23,6 @@ import org.apache.flink.kubernetes.operator.api.FlinkBlueGreenDeployment;
 import org.apache.flink.kubernetes.operator.api.FlinkDeployment;
 import org.apache.flink.kubernetes.operator.api.bluegreen.BlueGreenDeploymentType;
 import org.apache.flink.kubernetes.operator.api.bluegreen.BlueGreenDiffType;
-import org.apache.flink.kubernetes.operator.api.bluegreen.TransitionMode;
 import org.apache.flink.kubernetes.operator.api.bluegreen.TransitionStage;
 import org.apache.flink.kubernetes.operator.api.lifecycle.ResourceLifecycleState;
 import org.apache.flink.kubernetes.operator.api.spec.JobState;
@@ -66,7 +65,7 @@ import static org.apache.flink.kubernetes.operator.controller.bluegreen.BlueGree
 import static org.apache.flink.kubernetes.operator.controller.bluegreen.BlueGreenKubernetesService.suspendFlinkDeployment;
 import static org.apache.flink.kubernetes.operator.controller.bluegreen.BlueGreenKubernetesService.updateFlinkDeployment;
 import static org.apache.flink.kubernetes.operator.utils.bluegreen.BlueGreenTransitionUtils.updateTransitionStageFromJobStatus;
-import static org.apache.flink.kubernetes.operator.utils.bluegreen.BlueGreenTransitionUtils.validateAdvancedModeConfig;
+import static org.apache.flink.kubernetes.operator.utils.bluegreen.BlueGreenTransitionUtils.validateGateConfig;
 import static org.apache.flink.kubernetes.operator.utils.bluegreen.BlueGreenUtils.fetchSavepointInfo;
 import static org.apache.flink.kubernetes.operator.utils.bluegreen.BlueGreenUtils.getDeploymentDeletionDelay;
 import static org.apache.flink.kubernetes.operator.utils.bluegreen.BlueGreenUtils.getGateTimeout;
@@ -116,7 +115,7 @@ public class BlueGreenDeploymentService {
                         isFirstDeployment,
                         bgMeta);
 
-        Optional<String> configError = validateAdvancedModeConfig(context);
+        Optional<String> configError = validateGateConfig(context);
         if (configError.isPresent()) {
             return rejectWithValidationError(context, configError.get());
         }
@@ -180,7 +179,7 @@ public class BlueGreenDeploymentService {
 
             if (currentFlinkDeployment != null && isFlinkDeploymentReady(currentFlinkDeployment)) {
                 if (specDiff == BlueGreenDiffType.TRANSITION) {
-                    Optional<String> configError = validateAdvancedModeConfig(context);
+                    Optional<String> configError = validateGateConfig(context);
                     if (configError.isEmpty() && isSavepointRequired(context)) {
                         configError =
                                 BlueGreenUtils.validateTransitionStateBackend(
@@ -703,7 +702,7 @@ public class BlueGreenDeploymentService {
         long deletionTimestamp = deploymentReadyTimestamp + deploymentDeletionDelayMs;
 
         if (deletionTimestamp < System.currentTimeMillis()) {
-            return TransitionMode.ADVANCED == BlueGreenTransitionUtils.getTransitionMode(context)
+            return BlueGreenTransitionUtils.isGateEnabled(context)
                     ? stopWithSavepointAndDelete(currentDeployment, context, nextState)
                     : deleteDeployment(currentDeployment, context, nextState);
         } else {
@@ -870,7 +869,7 @@ public class BlueGreenDeploymentService {
             BlueGreenContext context,
             FlinkDeployment aborted,
             FlinkBlueGreenDeploymentState previousState) {
-        if (TransitionMode.ADVANCED != BlueGreenTransitionUtils.getTransitionMode(context)
+        if (!BlueGreenTransitionUtils.isGateEnabled(context)
                 || previousState == FlinkBlueGreenDeploymentState.INITIALIZING_BLUE
                 || !BlueGreenTransitionUtils.isCutoverSet(context)) {
             return "";
@@ -929,7 +928,7 @@ public class BlueGreenDeploymentService {
             BlueGreenContext context) {
         String error =
                 String.format(
-                        "transitionMode cannot be changed after initial deployment for '%s'. Reverting spec.",
+                        "spec.gate.enabled cannot be changed after the initial deployment for '%s'. Reverting spec.",
                         context.getBgDeployment().getMetadata().getName());
         return rejectWithValidationError(context, error);
     }
