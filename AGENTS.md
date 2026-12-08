@@ -25,7 +25,7 @@ Kubernetes Operator codebase.
 ## Prerequisites
 
 - Java 17 (the build compiles and targets Java 17; see `maven.compiler.source`/`target` in the root `pom.xml`)
-- Maven 3.8.6 or later. There is **no** Maven wrapper in this repository — use the system `mvn`.
+- Maven 3.9.16 or later. There is **no** Maven wrapper in this repository — use the system `mvn`.
 - Git
 - Docker (to build operator images and run Testcontainers-based integration tests)
 - A local Kubernetes cluster (`minikube` or `kind`), `kubectl`, and `helm` to deploy the operator and run end-to-end tests
