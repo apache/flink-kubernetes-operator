@@ -20,9 +20,12 @@
 # This script tests the operator HA:
 # 1. Deploy a new flink deployment and wait for job manager to come up
 # 2. Verify the operator log on existing leader
-# 3. Delete the leader operator pod
-# 4. Verify the new leader is different with the old one
-# 5. Check operator log for the flink deployment in the new leader
+# 3. Take the lease over from the running leader by handing it to the standby
+# 4. Verify the old leader exits by itself with code 1 and the standby holds the lease
+# 5. Check operator log for the flink deployment in the standby that took over
+# 6. Delete the leader operator pod
+# 7. Verify the new leader is different with the old one
+# 8. Check operator log for the flink deployment in the new leader
 
 SCRIPT_DIR=$(dirname "$(readlink -f "$0")")
 source "${SCRIPT_DIR}/utils.sh"
@@ -52,6 +55,26 @@ old_operator_leader=$(find_operator_pod_with_leadership)
 
 echo "Current operator pod with leadership is ${old_operator_leader}"
 wait_for_operator_logs "${old_operator_leader}" ".default/flink-example-statemachine. Resource fully reconciled, nothing to do" ${TIMEOUT} || exit 1
+
+# Take the lease away from the running leader. It must exit by itself (code 1), not by a liveness kill (137), and
+# the standby must take over.
+standby_operator=$(find_standby_operator_pod "${old_operator_leader}") || exit 1
+old_leader_restarts=$(operator_container_status "${old_operator_leader}" ".restartCount")
+echo "Taking the lease over from ${old_operator_leader} (restarts: ${old_leader_restarts}) for ${standby_operator}"
+take_over_lease "${standby_operator}" || exit 1
+wait_for_operator_self_exit "${old_operator_leader}" 1 "${old_leader_restarts}" 60 || exit 1
+
+display_current_lease_info
+if [ "$(find_operator_pod_with_leadership)" != "${standby_operator}" ]; then
+  echo "The standby operator pod ${standby_operator} does not hold the lease after the takeover"
+  exit 1
+fi
+wait_for_operator_logs "${standby_operator}" ".default/flink-example-statemachine. Resource fully reconciled, nothing to do" ${TIMEOUT} || exit 1
+echo "Successfully took over the lease from the running operator leader"
+
+# Start the next scenario from two ready operator pods
+wait_for_operator_pods_ready ${TIMEOUT} || exit 1
+old_operator_leader=$(find_operator_pod_with_leadership)
 
 # Delete the leader operator pod
 delete_operator_pod_with_leadership
