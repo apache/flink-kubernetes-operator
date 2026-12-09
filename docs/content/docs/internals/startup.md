@@ -166,7 +166,7 @@ The operator builds on JOSDK, which builds on the Fabric8 Kubernetes client, and
                                           pool, leader election gating when enabled
 ```
 
-The process installs a shutdown hook honoring `kubernetes.operator.termination.timeout` (default 10 seconds), and with `kubernetes.operator.leader-election.enabled` only the leader replica runs the controllers, as described under [High Availability → Operator High Availability]({{< ref "docs/deployment/leader-election#operator-high-availability" >}}).
+The process installs a shutdown hook that drains in-flight reconciliations for up to `kubernetes.operator.termination.timeout` (default 10 seconds) on a graceful stop. After a lost leadership the operator interrupts them instead and exits without draining, so that Kubernetes restarts it as a standby. With `kubernetes.operator.leader-election.enabled` only the leader replica runs the controllers, as described under [High Availability → Operator High Availability]({{< ref "docs/deployment/leader-election#operator-high-availability" >}}).
 
 ### Configuration
 
