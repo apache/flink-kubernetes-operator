@@ -188,3 +188,5 @@ The `holderIdentity` matches the `HOSTNAME` of the active operator pod. Only tha
 ### Failure Behavior
 
 If the active operator fails to renew its lease within `lease-duration` (default 15s), a standby can acquire it after its own `retry-period` (default 2s). The `renew-deadline` (default 10s) is the window in which the current holder must succeed in renewing before it voluntarily releases the lease. Tightening these values shortens failover time, at the cost of more API traffic and less tolerance for transient API server slowness.
+
+After a lost leadership (a failover), the old leader stops reconciling at once, interrupts its in-flight reconciliations instead of draining them, and exits so that Kubernetes restarts it as a standby. A graceful stop, such as a rollout, still drains in-flight reconciliations for `kubernetes.operator.termination.timeout`. It does not release the lease, so a standby takes over once the lease expires.
