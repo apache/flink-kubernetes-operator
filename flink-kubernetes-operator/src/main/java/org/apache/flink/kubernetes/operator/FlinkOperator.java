@@ -302,7 +302,8 @@ public class FlinkOperator {
     }
 
     public void stop() {
-        // in-flight reconciliations are drained first
+        // A graceful stop drains in-flight reconciliations first. After a lost leadership JOSDK
+        // interrupts them instead.
         operator.stop();
 
         var closeables = new ArrayList<AutoCloseable>();

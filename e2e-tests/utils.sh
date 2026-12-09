@@ -228,6 +228,72 @@ function delete_operator_pod_with_leadership() {
   echo "Leader Operator Pod ${active_pod_name} is deleted"
 }
 
+function find_standby_operator_pod() {
+  local leader=$1
+  local namespace
+  namespace=$(get_operator_pod_namespace)
+  local standby
+  standby=$(kubectl get pods --selector="app.kubernetes.io/name=flink-kubernetes-operator" -n "${namespace}" -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}' | grep -v -x "${leader}")
+  if [ "$(grep -c . <<<"${standby}")" != 1 ]; then
+    echo "Invalid standby operator pod name: ${standby}" >&2
+    exit 1
+  fi
+  echo "${standby}"
+}
+
+function wait_for_operator_pods_ready() {
+  local timeout=$1
+  local namespace
+  namespace=$(get_operator_pod_namespace)
+  kubectl wait pods --selector="app.kubernetes.io/name=flink-kubernetes-operator" --for=condition=Ready \
+    -n "${namespace}" --timeout="${timeout}s"
+}
+
+# Prints a field of the status of the operator container (not the webhook sidecar) of a pod, e.g. ".restartCount".
+function operator_container_status() {
+  local pod=$1
+  local field=$2
+  local namespace
+  namespace=$(get_operator_pod_namespace)
+  kubectl get pod "${pod}" -n "${namespace}" \
+    -o jsonpath="{.status.containerStatuses[?(@.name==\"flink-kubernetes-operator\")]${field}}"
+}
+
+# Hands the lease to another identity while its holder is running, as a failover after slow renewals does.
+function take_over_lease() {
+  local new_holder=$1
+  local namespace
+  namespace=$(get_operator_pod_namespace)
+  kubectl patch lease flink-operator-lease -n "${namespace}" --type merge \
+    -p "{\"spec\":{\"holderIdentity\":\"${new_holder}\"}}"
+}
+
+# Succeeds only if the operator container of the pod terminated by itself with the expected exit code and its
+# restart count went above the given one. 137 means a liveness kill.
+function wait_for_operator_self_exit() {
+  local pod=$1
+  local expected_exit_code=$2
+  local old_restart_count=$3
+  local timeout=$4
+  local restarts exit_code reason i
+  for i in $(seq 1 "${timeout}"); do
+    restarts=$(operator_container_status "${pod}" ".restartCount")
+    if [ -n "${restarts}" ] && [ "${restarts}" -gt "${old_restart_count}" ]; then
+      exit_code=$(operator_container_status "${pod}" ".lastState.terminated.exitCode")
+      reason=$(operator_container_status "${pod}" ".lastState.terminated.reason")
+      if [ "${exit_code}" == "${expected_exit_code}" ]; then
+        echo "Operator container of ${pod} exited by itself with code ${exit_code} (${reason}), restart count ${restarts}"
+        return 0
+      fi
+      echo "Operator container of ${pod} terminated with exit code ${exit_code} (${reason}) instead of ${expected_exit_code}" >&2
+      return 1
+    fi
+    sleep 1
+  done
+  echo "Operator container of ${pod} did not exit within ${timeout} sec after the lease takeover (restart count ${restarts}, was ${old_restart_count})" >&2
+  return 1
+}
+
 function debug_and_show_logs {
     echo "Debugging failed e2e test:"
     echo "Currently existing Kubernetes resources"
