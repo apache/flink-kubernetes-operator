@@ -26,6 +26,7 @@ import org.apache.flink.client.program.rest.RestClusterClient;
 import org.apache.flink.configuration.ConfigOption;
 import org.apache.flink.configuration.Configuration;
 import org.apache.flink.configuration.CoreOptions;
+import org.apache.flink.configuration.ExecutionOptions;
 import org.apache.flink.configuration.HighAvailabilityOptions;
 import org.apache.flink.configuration.JobManagerOptions;
 import org.apache.flink.configuration.PipelineOptions;
@@ -244,6 +245,26 @@ public class ApplicationReconcilerTest extends OperatorTestBase {
                                             .getJobStatus()
                                             .getUpgradeSavepointPath());
                         });
+    }
+
+    @Test
+    public void testCleanupOfBatchJobWithSavepointOnDeletionCancelsWithoutSavepoint()
+            throws Exception {
+        FlinkDeployment deployment = TestUtils.buildApplicationCluster();
+        var flinkConf = deployment.getSpec().getFlinkConfiguration();
+        flinkConf.put(KubernetesOperatorConfigOptions.SAVEPOINT_ON_DELETION.key(), "true");
+        flinkConf.put(ExecutionOptions.RUNTIME_MODE.key(), "BATCH");
+
+        reconciler.reconcile(
+                deployment, TestUtils.createContextWithReadyFlinkDeployment(kubernetesClient));
+        verifyAndSetRunningJobsToStatus(deployment, flinkService.listJobs());
+
+        reconciler.cleanup(
+                deployment, TestUtils.createContextWithReadyFlinkDeployment(kubernetesClient));
+
+        assertThat(TestUtils.getFlinkStateSnapshotsForResource(kubernetesClient, deployment))
+                .isEmpty();
+        assertNull(deployment.getStatus().getJobStatus().getUpgradeSavepointPath());
     }
 
     @Test

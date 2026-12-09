@@ -27,6 +27,7 @@ import org.apache.flink.autoscaler.realizer.ScalingRealizer;
 import org.apache.flink.autoscaler.state.AutoScalerStateStore;
 import org.apache.flink.autoscaler.tuning.ConfigChanges;
 import org.apache.flink.autoscaler.tuning.MemoryTuning;
+import org.apache.flink.autoscaler.utils.JobStatusUtils;
 import org.apache.flink.configuration.PipelineOptions;
 import org.apache.flink.util.Preconditions;
 
@@ -86,6 +87,11 @@ public class JobAutoScalerImpl<KEY, Context extends JobAutoScalerContext<KEY>>
                 LOG.debug("Autoscaler is disabled");
                 stateStore.clearAll(ctx);
                 stateStore.flush(ctx);
+                return;
+            }
+
+            if (JobStatusUtils.isBatchJob(ctx.getConfiguration())) {
+                LOG.debug("Autoscaler does not scale BATCH jobs");
                 return;
             }
 

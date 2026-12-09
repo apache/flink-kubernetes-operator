@@ -19,6 +19,7 @@ package org.apache.flink.autoscaler.utils;
 
 import org.apache.flink.api.common.JobID;
 import org.apache.flink.api.common.JobStatus;
+import org.apache.flink.api.common.RuntimeExecutionMode;
 import org.apache.flink.api.java.tuple.Tuple2;
 import org.apache.flink.runtime.execution.ExecutionState;
 import org.apache.flink.runtime.messages.webmonitor.JobDetails;
@@ -35,24 +36,71 @@ class JobStatusUtilsTest {
     @Test
     void effectiveStatusTest() {
         var allRunning = getJobDetails(JobStatus.RUNNING, Tuple2.of(ExecutionState.RUNNING, 4));
-        assertEquals(JobStatus.RUNNING, JobStatusUtils.getEffectiveStatus(allRunning));
+        assertEquals(
+                JobStatus.RUNNING,
+                JobStatusUtils.getEffectiveStatus(allRunning, RuntimeExecutionMode.STREAMING));
 
         var allRunningOrFinished =
                 getJobDetails(
                         JobStatus.RUNNING,
                         Tuple2.of(ExecutionState.RUNNING, 2),
                         Tuple2.of(ExecutionState.FINISHED, 2));
-        assertEquals(JobStatus.RUNNING, JobStatusUtils.getEffectiveStatus(allRunningOrFinished));
+        assertEquals(
+                JobStatus.RUNNING,
+                JobStatusUtils.getEffectiveStatus(
+                        allRunningOrFinished, RuntimeExecutionMode.STREAMING));
 
         var allRunningOrScheduled =
                 getJobDetails(
                         JobStatus.RUNNING,
                         Tuple2.of(ExecutionState.RUNNING, 2),
                         Tuple2.of(ExecutionState.SCHEDULED, 2));
-        assertEquals(JobStatus.CREATED, JobStatusUtils.getEffectiveStatus(allRunningOrScheduled));
+        assertEquals(
+                JobStatus.CREATED,
+                JobStatusUtils.getEffectiveStatus(
+                        allRunningOrScheduled, RuntimeExecutionMode.STREAMING));
 
         var allFinished = getJobDetails(JobStatus.FINISHED, Tuple2.of(ExecutionState.FINISHED, 4));
-        assertEquals(JobStatus.FINISHED, JobStatusUtils.getEffectiveStatus(allFinished));
+        assertEquals(
+                JobStatus.FINISHED,
+                JobStatusUtils.getEffectiveStatus(allFinished, RuntimeExecutionMode.STREAMING));
+    }
+
+    @Test
+    void batchReportsRunningWhileTasksArePending() {
+        assertEquals(
+                JobStatus.RUNNING,
+                JobStatusUtils.getEffectiveStatus(
+                        createRunningJobWithUnstartedTask(), RuntimeExecutionMode.BATCH));
+    }
+
+    @Test
+    void streamingReportsCreatedWhileTasksArePending() {
+        assertEquals(
+                JobStatus.CREATED,
+                JobStatusUtils.getEffectiveStatus(
+                        createRunningJobWithUnstartedTask(), RuntimeExecutionMode.STREAMING));
+    }
+
+    @Test
+    void batchReportsCreatedBeforeAnyTaskRuns() {
+        var jobWithNoTaskStarted =
+                getJobDetails(
+                        JobStatus.RUNNING,
+                        Tuple2.of(ExecutionState.SCHEDULED, 2),
+                        Tuple2.of(ExecutionState.CREATED, 2));
+        assertEquals(
+                JobStatus.CREATED,
+                JobStatusUtils.getEffectiveStatus(
+                        jobWithNoTaskStarted, RuntimeExecutionMode.BATCH));
+    }
+
+    private JobDetails createRunningJobWithUnstartedTask() {
+        return getJobDetails(
+                JobStatus.RUNNING,
+                Tuple2.of(ExecutionState.FINISHED, 16),
+                Tuple2.of(ExecutionState.RUNNING, 1),
+                Tuple2.of(ExecutionState.CREATED, 1));
     }
 
     @SafeVarargs

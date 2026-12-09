@@ -21,6 +21,7 @@ import org.apache.flink.api.common.JobID;
 import org.apache.flink.api.java.tuple.Tuple3;
 import org.apache.flink.autoscaler.NoopJobAutoscaler;
 import org.apache.flink.configuration.Configuration;
+import org.apache.flink.configuration.ExecutionOptions;
 import org.apache.flink.kubernetes.operator.OperatorTestBase;
 import org.apache.flink.kubernetes.operator.TestUtils;
 import org.apache.flink.kubernetes.operator.api.CrdConstants;
@@ -192,6 +193,29 @@ public class SessionJobReconcilerTest extends OperatorTestBase {
             assertEquals(
                     "savepoint_0", sessionJob.getStatus().getJobStatus().getUpgradeSavepointPath());
         }
+    }
+
+    @Test
+    public void testCleanupOfBatchJobWithSavepointOnDeletionCancelsWithoutSavepoint()
+            throws Exception {
+        FlinkSessionJob sessionJob = TestUtils.buildSessionJob();
+        var flinkConf = sessionJob.getSpec().getFlinkConfiguration();
+        flinkConf.put(KubernetesOperatorConfigOptions.SAVEPOINT_ON_DELETION.key(), "true");
+        flinkConf.put(ExecutionOptions.RUNTIME_MODE.key(), "BATCH");
+
+        reconciler.reconcile(
+                sessionJob, TestUtils.createContextWithReadyFlinkDeployment(kubernetesClient));
+        verifyAndSetRunningJobsToStatus(
+                sessionJob, JobState.RUNNING, RECONCILING, null, flinkService.listJobs());
+
+        reconciler.cleanup(
+                sessionJob, TestUtils.createContextWithReadyFlinkDeployment(kubernetesClient));
+
+        assertThat(
+                        TestUtils.getFlinkStateSnapshotsForResource(
+                                flinkService.getKubernetesClient(), sessionJob))
+                .isEmpty();
+        assertNull(sessionJob.getStatus().getJobStatus().getUpgradeSavepointPath());
     }
 
     @Test

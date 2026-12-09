@@ -19,6 +19,9 @@ package org.apache.flink.autoscaler.utils;
 
 import org.apache.flink.annotation.VisibleForTesting;
 import org.apache.flink.api.common.JobStatus;
+import org.apache.flink.api.common.RuntimeExecutionMode;
+import org.apache.flink.configuration.Configuration;
+import org.apache.flink.configuration.ExecutionOptions;
 import org.apache.flink.runtime.client.JobStatusMessage;
 import org.apache.flink.runtime.execution.ExecutionState;
 import org.apache.flink.runtime.messages.webmonitor.JobDetails;
@@ -35,28 +38,37 @@ public class JobStatusUtils {
 
     private static final Logger LOG = LoggerFactory.getLogger(JobStatusUtils.class);
 
+    public static boolean isBatchJob(Configuration conf) {
+        return conf.get(ExecutionOptions.RUNTIME_MODE) == RuntimeExecutionMode.BATCH;
+    }
+
     public static List<JobStatusMessage> toJobStatusMessage(
             MultipleJobsDetails multipleJobsDetails) {
         return multipleJobsDetails.getJobs().stream()
-                .map(JobStatusUtils::toJobStatusMessage)
+                .map(details -> toJobStatusMessage(details, RuntimeExecutionMode.STREAMING))
                 .collect(Collectors.toList());
     }
 
-    public static JobStatusMessage toJobStatusMessage(JobDetails details) {
+    public static JobStatusMessage toJobStatusMessage(
+            JobDetails details, RuntimeExecutionMode runtimeMode) {
         return new JobStatusMessage(
                 details.getJobId(),
                 details.getJobName(),
-                getEffectiveStatus(details),
+                getEffectiveStatus(details, runtimeMode),
                 details.getStartTime());
     }
 
     @VisibleForTesting
-    static JobStatus getEffectiveStatus(JobDetails details) {
+    static JobStatus getEffectiveStatus(JobDetails details, RuntimeExecutionMode runtimeMode) {
         int numRunning = details.getTasksPerState()[ExecutionState.RUNNING.ordinal()];
         int numFinished = details.getTasksPerState()[ExecutionState.FINISHED.ordinal()];
-        boolean allRunningOrFinished = details.getNumTasks() == (numRunning + numFinished);
+        int numStarted = numRunning + numFinished;
+        boolean requiredTasksStarted =
+                runtimeMode == RuntimeExecutionMode.BATCH
+                        ? numStarted > 0
+                        : numStarted == details.getNumTasks();
         JobStatus effectiveStatus = details.getStatus();
-        if (JobStatus.RUNNING.equals(effectiveStatus) && !allRunningOrFinished) {
+        if (JobStatus.RUNNING.equals(effectiveStatus) && !requiredTasksStarted) {
             LOG.debug("Adjusting job state from {} to {}", JobStatus.RUNNING, JobStatus.CREATED);
             return JobStatus.CREATED;
         }

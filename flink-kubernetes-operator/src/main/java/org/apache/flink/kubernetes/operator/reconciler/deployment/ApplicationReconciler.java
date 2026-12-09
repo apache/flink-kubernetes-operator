@@ -460,12 +460,7 @@ public class ApplicationReconciler
             ctx.getFlinkService()
                     .deleteClusterDeployment(deployment.getMetadata(), status, conf, true);
         } else {
-            var observeConfig = ctx.getObserveConfig();
-            var suspendMode =
-                    observeConfig.get(KubernetesOperatorConfigOptions.SAVEPOINT_ON_DELETION)
-                            ? SuspendMode.SAVEPOINT
-                            : SuspendMode.STATELESS;
-            cancelJob(ctx, suspendMode);
+            cancelJob(ctx, getDeletionSuspendMode(ctx));
         }
         return DeleteControl.defaultDelete();
     }

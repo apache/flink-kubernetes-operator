@@ -84,7 +84,7 @@ kubectl delete flinkdeployment example-deployment
 Deleting a resource removes its status information together with the tracked checkpoint history. A later redeployment starts from empty state unless a starting snapshot is set explicitly, as described under [Manual Recovery](#manual-recovery).
 {{< /hint >}}
 
-To leave a final recovery point behind, `kubernetes.operator.job.savepoint-on-deletion` (default `false`) makes the operator take a savepoint as part of the shutdown when a `FlinkDeployment` or `FlinkSessionJob` is deleted. Each resource savepoints only its own job: a session cluster carries none, its jobs take theirs through their own `FlinkSessionJob` deletions. The savepoint is written to the configured savepoint directory.
+To leave a final recovery point behind, `kubernetes.operator.job.savepoint-on-deletion` (default `false`) makes the operator take a savepoint as part of the shutdown when a `FlinkDeployment` or `FlinkSessionJob` is deleted. Each resource savepoints only its own job: a session cluster carries none, its jobs take theirs through their own `FlinkSessionJob` deletions. The savepoint is written to the configured savepoint directory. A `BATCH` job is cancelled without a savepoint.
 
 Deleting a session cluster is blocked by default while jobs are still running on it. `kubernetes.operator.session.deletion.block-on-session-jobs` (default `true`) blocks the deletion while managed `FlinkSessionJob` resources are running, and `kubernetes.operator.session.deletion.block-on-unmanaged-jobs` (default `true`) blocks it while unmanaged jobs are running, for example jobs submitted through the Flink CLI. The jobs have to be removed first, or the corresponding option disabled.
 

@@ -204,11 +204,7 @@ public class SessionJobReconciler
             return rescheduleDelete;
         }
 
-        var suspendMode =
-                ctx.getObserveConfig().get(KubernetesOperatorConfigOptions.SAVEPOINT_ON_DELETION)
-                        ? SuspendMode.SAVEPOINT
-                        : SuspendMode.STATELESS;
-        if (cancelJob(ctx, suspendMode)) {
+        if (cancelJob(ctx, getDeletionSuspendMode(ctx))) {
             LOG.info("Cancellation triggered, waiting for it to complete");
             return rescheduleDelete;
         }

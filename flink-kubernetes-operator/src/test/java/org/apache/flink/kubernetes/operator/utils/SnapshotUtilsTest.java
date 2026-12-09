@@ -18,8 +18,10 @@
 package org.apache.flink.kubernetes.operator.utils;
 
 import org.apache.flink.api.common.JobStatus;
+import org.apache.flink.api.common.RuntimeExecutionMode;
 import org.apache.flink.configuration.ConfigOption;
 import org.apache.flink.configuration.Configuration;
+import org.apache.flink.configuration.ExecutionOptions;
 import org.apache.flink.kubernetes.operator.TestUtils;
 import org.apache.flink.kubernetes.operator.api.FlinkDeployment;
 import org.apache.flink.kubernetes.operator.api.spec.FlinkVersion;
@@ -113,6 +115,37 @@ public class SnapshotUtilsTest {
                         snapshotType,
                         instant));
         resetTrigger(deployment, snapshotType);
+    }
+
+    @Test
+    public void testBatchRuntimeModeSkipsPeriodicSnapshotsButTriggersManualSavepoint() {
+        FlinkDeployment deployment = initDeployment(FlinkVersion.v1_17);
+        deployment
+                .getSpec()
+                .getFlinkConfiguration()
+                .put(ExecutionOptions.RUNTIME_MODE.key(), RuntimeExecutionMode.BATCH.name());
+        deployment.getSpec().getFlinkConfiguration().put(PERIODIC_SAVEPOINT_INTERVAL.key(), "10m");
+        deployment.getSpec().getFlinkConfiguration().put(PERIODIC_CHECKPOINT_INTERVAL.key(), "10m");
+        reconcileSpec(deployment);
+
+        for (var snapshotType : SnapshotType.values()) {
+            assertEquals(
+                    Optional.empty(),
+                    SnapshotUtils.shouldTriggerSnapshot(
+                            deployment,
+                            configManager.getObserveConfig(deployment),
+                            snapshotType,
+                            Instant.MIN));
+        }
+
+        setTriggerNonce(deployment, SAVEPOINT, 123L);
+        assertEquals(
+                Optional.of(SnapshotTriggerType.MANUAL),
+                SnapshotUtils.shouldTriggerSnapshot(
+                        deployment,
+                        configManager.getObserveConfig(deployment),
+                        SAVEPOINT,
+                        Instant.MIN));
     }
 
     private void testSnapshotTriggering(

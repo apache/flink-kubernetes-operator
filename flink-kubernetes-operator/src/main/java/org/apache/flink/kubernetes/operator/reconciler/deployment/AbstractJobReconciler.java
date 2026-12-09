@@ -20,6 +20,7 @@ package org.apache.flink.kubernetes.operator.reconciler.deployment;
 import org.apache.flink.annotation.VisibleForTesting;
 import org.apache.flink.api.common.JobID;
 import org.apache.flink.autoscaler.JobAutoScaler;
+import org.apache.flink.autoscaler.utils.JobStatusUtils;
 import org.apache.flink.configuration.CheckpointingOptions;
 import org.apache.flink.configuration.Configuration;
 import org.apache.flink.kubernetes.operator.api.AbstractFlinkResource;
@@ -264,7 +265,9 @@ public abstract class AbstractJobReconciler<
             return JobUpgrade.savepoint(true);
         }
 
-        boolean running = ReconciliationUtils.isJobRunning(status);
+        boolean streamingJobRunning =
+                ReconciliationUtils.isJobRunning(status)
+                        && !JobStatusUtils.isBatchJob(ctx.getObserveConfig());
         boolean versionChanged =
                 flinkVersionChanged(
                         ReconciliationUtils.getDeployedSpec(resource), resource.getSpec());
@@ -286,7 +289,7 @@ public abstract class AbstractJobReconciler<
         }
 
         if (upgradeMode == UpgradeMode.SAVEPOINT) {
-            if (running) {
+            if (streamingJobRunning) {
                 LOG.info("Job is in running state, ready for upgrade with savepoint");
                 return JobUpgrade.savepoint(false);
             } else if (versionChanged || lastStateFallbackEnabled(deployConfig)) {
@@ -309,7 +312,7 @@ public abstract class AbstractJobReconciler<
                         !StringUtils.isNullOrWhitespaceOnly(
                                 ctx.getObserveConfig()
                                         .get(CheckpointingOptions.SAVEPOINT_DIRECTORY));
-                if (running && savepointPossible) {
+                if (streamingJobRunning && savepointPossible) {
                     LOG.info("Using savepoint to upgrade Flink version");
                     return JobUpgrade.savepoint(false);
                 } else if (resource.getStatus().isJobCancellable()) {
@@ -323,7 +326,7 @@ public abstract class AbstractJobReconciler<
             }
 
             boolean cancellable = allowLastStateCancel(ctx);
-            if (running) {
+            if (streamingJobRunning) {
                 var mode = getUpgradeModeBasedOnStateAge(ctx, deployConfig, cancellable);
                 LOG.info("Job is running, using {} for last-state upgrade", mode);
                 return mode;
@@ -703,6 +706,14 @@ public abstract class AbstractJobReconciler<
         }
         ReconciliationUtils.updateStatusForDeployedSpec(resource, deployConfig, clock);
         status.getReconciliationStatus().markReconciledSpecAsStable();
+    }
+
+    protected SuspendMode getDeletionSuspendMode(FlinkResourceContext<CR> ctx) {
+        var conf = ctx.getObserveConfig();
+        return conf.get(KubernetesOperatorConfigOptions.SAVEPOINT_ON_DELETION)
+                        && !JobStatusUtils.isBatchJob(conf)
+                ? SuspendMode.SAVEPOINT
+                : SuspendMode.STATELESS;
     }
 
     /**

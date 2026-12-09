@@ -18,6 +18,7 @@
 package org.apache.flink.kubernetes.operator.utils;
 
 import org.apache.flink.annotation.VisibleForTesting;
+import org.apache.flink.autoscaler.utils.JobStatusUtils;
 import org.apache.flink.configuration.Configuration;
 import org.apache.flink.configuration.ConfigurationUtils;
 import org.apache.flink.kubernetes.operator.api.AbstractFlinkResource;
@@ -194,6 +195,10 @@ public class SnapshotUtils {
             } else {
                 return Optional.of(SnapshotTriggerType.MANUAL);
             }
+        }
+
+        if (JobStatusUtils.isBatchJob(conf)) {
+            return Optional.empty();
         }
 
         if (shouldTriggerAutomaticSnapshot(snapshotType, automaticTriggerExpression, lastTrigger)) {
