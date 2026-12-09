@@ -26,6 +26,7 @@ import org.apache.flink.kubernetes.operator.api.FlinkSessionJob;
 import org.apache.flink.kubernetes.operator.api.FlinkStateSnapshot;
 import org.apache.flink.kubernetes.operator.api.listener.FlinkResourceListener;
 import org.apache.flink.kubernetes.operator.api.validation.FlinkResourceValidator;
+import org.apache.flink.kubernetes.operator.autofeatures.AutoFeaturesFactory;
 import org.apache.flink.kubernetes.operator.autoscaler.AutoscalerFactory;
 import org.apache.flink.kubernetes.operator.autoscaler.AutoscalerPlugins;
 import org.apache.flink.kubernetes.operator.config.FlinkConfigManager;
@@ -194,10 +195,10 @@ public class FlinkOperator {
         var statusRecorder = StatusRecorder.create(client, metricManager, listeners);
         var clusterResourceManager =
                 ClusterResourceManager.of(configManager.getDefaultConfig(), client);
-        var autoscaler =
-                AutoscalerFactory.create(
+        var autoFeatures =
+                AutoFeaturesFactory.create(
                         client, eventRecorder, clusterResourceManager, autoscalerPlugins);
-        var reconcilerFactory = new ReconcilerFactory(eventRecorder, statusRecorder, autoscaler);
+        var reconcilerFactory = new ReconcilerFactory(eventRecorder, statusRecorder, autoFeatures);
         var observerFactory = new FlinkDeploymentObserverFactory(eventRecorder);
         var canaryResourceManager = new CanaryResourceManager<FlinkDeployment>(configManager);
         canaryResourceManagers.add(canaryResourceManager);

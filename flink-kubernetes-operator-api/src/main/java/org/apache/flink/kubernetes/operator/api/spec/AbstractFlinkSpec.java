@@ -53,6 +53,8 @@ public abstract class AbstractFlinkSpec {
     /** Flink configuration overrides for the Flink deployment or Flink session job. */
     @SpecDiff.Config({
         @SpecDiff.Entry(prefix = "job.autoscaler", type = DiffType.IGNORE),
+        @SpecDiff.Entry(prefix = "job.autosuspend", type = DiffType.IGNORE),
+        @SpecDiff.Entry(prefix = "job.autoresume", type = DiffType.IGNORE),
         @SpecDiff.Entry(prefix = "parallelism.default", type = DiffType.IGNORE),
         @SpecDiff.Entry(prefix = "kubernetes.operator", type = DiffType.IGNORE),
         @SpecDiff.Entry(

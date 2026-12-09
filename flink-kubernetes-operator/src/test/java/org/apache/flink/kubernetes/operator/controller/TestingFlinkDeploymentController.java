@@ -25,7 +25,8 @@ import org.apache.flink.kubernetes.operator.TestingFlinkService;
 import org.apache.flink.kubernetes.operator.api.FlinkDeployment;
 import org.apache.flink.kubernetes.operator.api.spec.FlinkDeploymentSpec;
 import org.apache.flink.kubernetes.operator.api.status.FlinkDeploymentStatus;
-import org.apache.flink.kubernetes.operator.autoscaler.AutoscalerFactory;
+import org.apache.flink.kubernetes.operator.autofeatures.AutoFeatures;
+import org.apache.flink.kubernetes.operator.autofeatures.AutoFeaturesFactory;
 import org.apache.flink.kubernetes.operator.autoscaler.AutoscalerPlugins;
 import org.apache.flink.kubernetes.operator.config.FlinkConfigManager;
 import org.apache.flink.kubernetes.operator.health.CanaryResourceManager;
@@ -60,6 +61,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Queue;
 import java.util.function.BiConsumer;
+import java.util.function.Function;
 
 /** A wrapper around {@link FlinkDeploymentController} used by unit tests. */
 public class TestingFlinkDeploymentController
@@ -82,6 +84,24 @@ public class TestingFlinkDeploymentController
 
     public TestingFlinkDeploymentController(
             FlinkConfigManager configManager, TestingFlinkService flinkService) {
+        this(
+                configManager,
+                flinkService,
+                eventRecorder ->
+                        AutoFeaturesFactory.create(
+                                flinkService.getKubernetesClient(),
+                                eventRecorder,
+                                new ClusterResourceManager(
+                                        Duration.ZERO, flinkService.getKubernetesClient()),
+                                AutoscalerPlugins.discover(
+                                        OperatorPluginUtils.createPluginManager(
+                                                new Configuration()))));
+    }
+
+    public TestingFlinkDeploymentController(
+            FlinkConfigManager configManager,
+            TestingFlinkService flinkService,
+            Function<EventRecorder, AutoFeatures> autoFeatures) {
 
         contextFactory =
                 new TestingFlinkResourceContextFactory(
@@ -96,16 +116,7 @@ public class TestingFlinkDeploymentController
         statusRecorder = new StatusRecorder<>(new MetricManager<>(), statusUpdateCounter);
         reconcilerFactory =
                 new ReconcilerFactory(
-                        eventRecorder,
-                        statusRecorder,
-                        AutoscalerFactory.create(
-                                flinkService.getKubernetesClient(),
-                                eventRecorder,
-                                new ClusterResourceManager(
-                                        Duration.ZERO, flinkService.getKubernetesClient()),
-                                AutoscalerPlugins.discover(
-                                        OperatorPluginUtils.createPluginManager(
-                                                new Configuration()))));
+                        eventRecorder, statusRecorder, autoFeatures.apply(eventRecorder));
         canaryResourceManager = new CanaryResourceManager<>(configManager);
         flinkDeploymentController =
                 new FlinkDeploymentController(

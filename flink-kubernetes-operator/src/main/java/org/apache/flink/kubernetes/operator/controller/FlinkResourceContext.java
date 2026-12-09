@@ -26,7 +26,9 @@ import org.apache.flink.kubernetes.operator.api.spec.AbstractFlinkSpec;
 import org.apache.flink.kubernetes.operator.api.spec.FlinkVersion;
 import org.apache.flink.kubernetes.operator.api.spec.KubernetesDeploymentMode;
 import org.apache.flink.kubernetes.operator.api.status.CommonStatus;
+import org.apache.flink.kubernetes.operator.autoresume.KubernetesJobAutoResumeContext;
 import org.apache.flink.kubernetes.operator.autoscaler.KubernetesJobAutoScalerContext;
+import org.apache.flink.kubernetes.operator.autosuspend.KubernetesJobAutoSuspendContext;
 import org.apache.flink.kubernetes.operator.config.FlinkConfigManager;
 import org.apache.flink.kubernetes.operator.config.FlinkOperatorConfiguration;
 import org.apache.flink.kubernetes.operator.metrics.KubernetesResourceMetricGroup;
@@ -58,6 +60,22 @@ public abstract class FlinkResourceContext<CR extends AbstractFlinkResource<?, ?
     private Configuration observeConfig;
     private FlinkService flinkService;
     private KubernetesJobAutoScalerContext autoScalerContext;
+    private KubernetesJobAutoSuspendContext autoSuspendContext;
+    private KubernetesJobAutoResumeContext autoResumeContext;
+
+    public KubernetesJobAutoSuspendContext getJobAutoSuspendContext() {
+        if (autoSuspendContext != null) {
+            return autoSuspendContext;
+        }
+        return autoSuspendContext = new KubernetesJobAutoSuspendContext(this);
+    }
+
+    public KubernetesJobAutoResumeContext getJobAutoResumeContext() {
+        if (autoResumeContext != null) {
+            return autoResumeContext;
+        }
+        return autoResumeContext = new KubernetesJobAutoResumeContext(this);
+    }
 
     public KubernetesJobAutoScalerContext getJobAutoScalerContext() {
         if (autoScalerContext != null) {

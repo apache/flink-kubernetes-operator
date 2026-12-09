@@ -84,7 +84,7 @@ public class JobAutoScalerImpl<KEY, Context extends JobAutoScalerContext<KEY>>
         try {
             if (!ctx.getConfiguration().get(AUTOSCALER_ENABLED)) {
                 LOG.debug("Autoscaler is disabled");
-                stateStore.clearAll(ctx);
+                clearState(ctx);
                 stateStore.flush(ctx);
                 return;
             }
@@ -110,6 +110,19 @@ public class JobAutoScalerImpl<KEY, Context extends JobAutoScalerContext<KEY>>
                 onError(ctx, autoscalerMetrics, e);
             }
         }
+    }
+
+    private void clearState(Context ctx) throws Exception {
+        if (!SharedMetricCollector.isRequired(ctx.getConfiguration())) {
+            stateStore.clearAll(ctx);
+            return;
+        }
+        // The collected metrics are still consumed by other features, only drop the scaling state
+        stateStore.removeScalingHistory(ctx);
+        stateStore.removeScalingTracking(ctx);
+        stateStore.removeParallelismOverrides(ctx);
+        stateStore.removeConfigChanges(ctx);
+        stateStore.removeDelayedScaleDown(ctx);
     }
 
     @Override

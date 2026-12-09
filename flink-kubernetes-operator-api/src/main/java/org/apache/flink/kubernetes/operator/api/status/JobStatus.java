@@ -52,6 +52,8 @@ public class JobStatus {
 
     private String upgradeSavepointPath;
 
+    private JobStateOverrideStatus stateOverride;
+
     /** Information about pending and last savepoint for the job. */
     @Deprecated private SavepointInfo savepointInfo = new SavepointInfo();
 

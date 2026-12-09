@@ -18,6 +18,8 @@
 package org.apache.flink.kubernetes.operator.validation;
 
 import org.apache.flink.annotation.VisibleForTesting;
+import org.apache.flink.autoscaler.autoresume.validation.AutoResumeValidator;
+import org.apache.flink.autoscaler.autosuspend.validation.AutoSuspendValidator;
 import org.apache.flink.autoscaler.config.AutoScalerOptions;
 import org.apache.flink.autoscaler.validation.AutoscalerValidator;
 import org.apache.flink.configuration.CheckpointingOptions;
@@ -800,7 +802,9 @@ public class DefaultValidator implements FlinkResourceValidator {
         Configuration flinkConfiguration = Configuration.fromMap(effectiveConfig);
         return firstPresent(
                 autoscalerValidator.validateAutoscalerOptions(flinkConfiguration),
-                validateMetricsWindow(flinkConfiguration));
+                validateMetricsWindow(flinkConfiguration),
+                AutoSuspendValidator.validate(flinkConfiguration),
+                AutoResumeValidator.validate(flinkConfiguration));
     }
 
     private Optional<String> validateMetricsWindow(Configuration conf) {

@@ -20,6 +20,7 @@ package org.apache.flink.autoscaler;
 import org.apache.flink.api.common.JobID;
 import org.apache.flink.api.common.JobStatus;
 import org.apache.flink.autoscaler.config.AutoScalerOptions;
+import org.apache.flink.autoscaler.config.AutoSuspendOptions;
 import org.apache.flink.autoscaler.event.TestingEventCollector;
 import org.apache.flink.autoscaler.exceptions.NotReadyException;
 import org.apache.flink.autoscaler.metrics.AutoscalerFlinkMetrics;
@@ -467,6 +468,34 @@ public class JobAutoScalerImplTest {
         autoscaler.scale(context);
         autoscaler.applyConfigOverrides(context);
         assertThat(getEvent().getConfigChanges().getOverrides()).isEmpty();
+    }
+
+    @Test
+    void testAutoscalerDisabledKeepsMetricsForOtherFeatures() throws Exception {
+        context.getConfiguration().set(AUTOSCALER_ENABLED, false);
+        // The idle detector of auto-suspend still consumes the collected metrics
+        context.getConfiguration().set(AutoSuspendOptions.AUTO_SUSPEND_ENABLED, true);
+
+        var scalingHistory = new TreeMap<Instant, ScalingSummary>();
+        scalingHistory.put(Instant.ofEpochMilli(100), new ScalingSummary());
+        stateStore.storeScalingHistory(context, Map.of(new JobVertexID(), scalingHistory));
+        stateStore.storeScalingTracking(context, new ScalingTracking());
+        stateStore.storeParallelismOverrides(context, Map.of("vertex", "4"));
+        stateStore.storeConfigChanges(context, new ConfigChanges());
+        stateStore.storeDelayedScaleDown(context, new DelayedScaleDown());
+
+        TreeMap<Instant, CollectedMetrics> metrics = new TreeMap<>();
+        metrics.put(Instant.now(), new CollectedMetrics());
+        stateStore.storeCollectedMetrics(context, metrics);
+
+        var autoscaler =
+                new JobAutoScalerImpl<>(
+                        null, null, null, eventCollector, scalingRealizer, stateStore);
+        autoscaler.scale(context);
+
+        assertThat(stateStore.getCollectedMetrics(context)).isEqualTo(metrics);
+        stateStore.removeCollectedMetrics(context);
+        assertFalse(stateStore.hasDataFor(context));
     }
 
     @Test

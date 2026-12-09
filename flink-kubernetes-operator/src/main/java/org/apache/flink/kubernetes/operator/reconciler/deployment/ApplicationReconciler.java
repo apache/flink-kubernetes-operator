@@ -20,6 +20,8 @@ package org.apache.flink.kubernetes.operator.reconciler.deployment;
 import org.apache.flink.api.common.JobID;
 import org.apache.flink.api.common.JobStatus;
 import org.apache.flink.autoscaler.JobAutoScaler;
+import org.apache.flink.autoscaler.autoresume.JobAutoResumer;
+import org.apache.flink.autoscaler.autosuspend.JobAutoSuspender;
 import org.apache.flink.configuration.ConfigOption;
 import org.apache.flink.configuration.ConfigOptions;
 import org.apache.flink.configuration.Configuration;
@@ -31,11 +33,14 @@ import org.apache.flink.kubernetes.operator.api.spec.FlinkDeploymentSpec;
 import org.apache.flink.kubernetes.operator.api.spec.UpgradeMode;
 import org.apache.flink.kubernetes.operator.api.status.FlinkDeploymentStatus;
 import org.apache.flink.kubernetes.operator.api.status.JobManagerDeploymentStatus;
+import org.apache.flink.kubernetes.operator.autoresume.KubernetesJobAutoResumeContext;
 import org.apache.flink.kubernetes.operator.autoscaler.KubernetesJobAutoScalerContext;
+import org.apache.flink.kubernetes.operator.autosuspend.KubernetesJobAutoSuspendContext;
 import org.apache.flink.kubernetes.operator.config.KubernetesOperatorConfigOptions;
 import org.apache.flink.kubernetes.operator.controller.FlinkResourceContext;
 import org.apache.flink.kubernetes.operator.exception.UpgradeFailureException;
 import org.apache.flink.kubernetes.operator.health.ClusterHealthInfo;
+import org.apache.flink.kubernetes.operator.jobstate.JobStateOverrideUtils;
 import org.apache.flink.kubernetes.operator.observer.ClusterHealthEvaluator;
 import org.apache.flink.kubernetes.operator.observer.ClusterHealthResult;
 import org.apache.flink.kubernetes.operator.reconciler.ReconciliationUtils;
@@ -55,6 +60,9 @@ import io.javaoperatorsdk.operator.processing.event.ResourceID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import javax.annotation.Nullable;
+
+import java.time.Duration;
 import java.time.Instant;
 import java.util.Optional;
 import java.util.UUID;
@@ -96,6 +104,15 @@ public class ApplicationReconciler
             StatusRecorder<FlinkDeployment, FlinkDeploymentStatus> statusRecorder,
             JobAutoScaler<ResourceID, KubernetesJobAutoScalerContext> autoscaler) {
         super(eventRecorder, statusRecorder, autoscaler);
+    }
+
+    public ApplicationReconciler(
+            EventRecorder eventRecorder,
+            StatusRecorder<FlinkDeployment, FlinkDeploymentStatus> statusRecorder,
+            JobAutoScaler<ResourceID, KubernetesJobAutoScalerContext> autoscaler,
+            @Nullable JobAutoSuspender<ResourceID, KubernetesJobAutoSuspendContext> autoSuspender,
+            @Nullable JobAutoResumer<ResourceID, KubernetesJobAutoResumeContext> autoResumer) {
+        super(eventRecorder, statusRecorder, autoscaler, autoSuspender, autoResumer);
     }
 
     @Override
@@ -431,7 +448,13 @@ public class ApplicationReconciler
                 status.getJobManagerDeploymentStatus() != JobManagerDeploymentStatus.MISSING;
 
         if (terminal && jmStillRunning) {
-            var ttl = observeConfig.get(KubernetesOperatorConfigOptions.OPERATOR_JM_SHUTDOWN_TTL);
+            // A job the operator suspended on its own is not expected back soon, and keeping its
+            // JobManager would defeat the suspension
+            var ttl =
+                    JobStateOverrideUtils.isSuspendOverridden(deployment)
+                            ? Duration.ZERO
+                            : observeConfig.get(
+                                    KubernetesOperatorConfigOptions.OPERATOR_JM_SHUTDOWN_TTL);
             boolean ttlPassed =
                     clock.instant()
                             .isAfter(

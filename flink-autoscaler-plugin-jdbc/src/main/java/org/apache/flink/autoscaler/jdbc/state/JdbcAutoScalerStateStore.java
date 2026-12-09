@@ -114,6 +114,11 @@ public class JdbcAutoScalerStateStore<KEY, Context extends JobAutoScalerContext<
     }
 
     @Override
+    public void removeScalingTracking(Context jobContext) {
+        jdbcStateStore.removeSerializedState(getSerializeKey(jobContext), SCALING_TRACKING);
+    }
+
+    @Override
     public void storeScalingTracking(Context jobContext, ScalingTracking scalingTrack)
             throws Exception {
         jdbcStateStore.putSerializedState(
@@ -214,6 +219,11 @@ public class JdbcAutoScalerStateStore<KEY, Context extends JobAutoScalerContext<
     @Override
     public void removeConfigChanges(Context jobContext) {
         jdbcStateStore.removeSerializedState(getSerializeKey(jobContext), CONFIG_OVERRIDES);
+    }
+
+    @Override
+    public void removeDelayedScaleDown(Context jobContext) {
+        jdbcStateStore.removeSerializedState(getSerializeKey(jobContext), DELAYED_SCALE_DOWN);
     }
 
     @Override

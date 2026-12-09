@@ -467,6 +467,23 @@ This serves as a full reference for the FlinkDeployment, FlinkSessionJob, FlinkS
 | MISSING | JobManager deployment not found, probably not started or killed by user. |
 | ERROR | Deployment in terminal error, requires spec change for reconciliation to continue. |
 
+### JobStateOverrideStatus
+**Class**: org.apache.flink.kubernetes.operator.api.status.JobStateOverrideStatus
+
+**Description**: Job state enforced by the operator in place of the one in the spec, together with the bookkeeping
+ of the auto-suspend and auto-resume features. The state is empty while the job state of the spec
+ is followed.
+
+| Parameter | Type | Docs |
+| ----------| ---- | ---- |
+| state | org.apache.flink.kubernetes.operator.api.spec.JobState |  |
+| idleSince | java.lang.String |  |
+| lastSuspendTime | java.lang.String |  |
+| lastSuspendReason | java.lang.String |  |
+| lastResumeTime | java.lang.String |  |
+| lastResumeReason | java.lang.String |  |
+| expired | boolean |  |
+
 ### JobStatus
 **Class**: org.apache.flink.kubernetes.operator.api.status.JobStatus
 
@@ -480,6 +497,7 @@ This serves as a full reference for the FlinkDeployment, FlinkSessionJob, FlinkS
 | startTime | java.lang.String | Start time of the job. |
 | updateTime | java.lang.String | Update time of the job. |
 | upgradeSavepointPath | java.lang.String |  |
+| stateOverride | org.apache.flink.kubernetes.operator.api.status.JobStateOverrideStatus |  |
 | savepointInfo | org.apache.flink.kubernetes.operator.api.status.SavepointInfo | Information about pending and last savepoint for the job. |
 | checkpointInfo | org.apache.flink.kubernetes.operator.api.status.CheckpointInfo | Information about pending and last checkpoint for the job. |
 

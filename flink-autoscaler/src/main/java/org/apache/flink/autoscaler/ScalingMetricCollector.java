@@ -102,6 +102,42 @@ public abstract class ScalingMetricCollector<KEY, Context extends JobAutoScalerC
      *     false} if the caller should stop the current scaling cycle early.
      */
     public boolean collect(Context ctx) throws Exception {
+        var collectedMetrics = collectMetrics(ctx);
+        var cycleState = ctx.getScalingCycleState();
+        var now = cycleState.getNow();
+        var conf = ctx.getConfiguration();
+        var metricHistory = collectedMetrics.getMetricHistory();
+        var jobRunningTs = collectedMetrics.getJobRunningTs();
+        var topology = collectedMetrics.getJobTopology();
+
+        // Scaling tracking and history are loaded here so the rest of the pipeline (evaluation and
+        // execution) can read them from the cycle state.
+        var scalingTracking = getTrimmedScalingTracking(stateStore, ctx, now);
+        var scalingHistory = getTrimmedScalingHistory(stateStore, ctx, now);
+        cycleState.setScalingTracking(scalingTracking);
+        cycleState.setScalingHistory(scalingHistory);
+        // A scaling tracking without an end time gets created whenever a scaling decision is
+        // applied. Here, we record the end time for it (collect is only called when the job
+        // transitions back into the RUNNING state).
+        if (scalingTracking.recordRestartDurationIfTrackedAndParallelismMatches(
+                jobRunningTs, topology, scalingHistory)) {
+            stateStore.storeScalingTracking(ctx, scalingTracking);
+        }
+
+        // We require at least 2 metric collections for evaluation as required by rate computations
+        // from accumulated metrics.
+        if (metricHistory.size() < 2) {
+            return false;
+        }
+        LOG.debug("Collected metrics: {}", collectedMetrics);
+
+        // Scaling tracking data contains previous restart times that are taken into account.
+        cycleState.setRestartTime(scalingTracking.getMaxRestartTimeOrDefault(conf));
+        return true;
+    }
+
+    // The part of the collection that is independent of scaling, see SharedMetricCollector
+    CollectedMetricHistory collectMetrics(Context ctx) throws Exception {
         var cycleState = ctx.getScalingCycleState();
         if (cycleState.getNow() == null) {
             cycleState.setNow(clock.instant());
@@ -188,31 +224,7 @@ public abstract class ScalingMetricCollector<KEY, Context extends JobAutoScalerC
         }
         stateStore.storeCollectedMetrics(ctx, metricHistory);
         cycleState.setCollectedMetrics(collectedMetrics);
-
-        // Scaling tracking and history are loaded here so the rest of the pipeline (evaluation and
-        // execution) can read them from the cycle state.
-        var scalingTracking = getTrimmedScalingTracking(stateStore, ctx, now);
-        var scalingHistory = getTrimmedScalingHistory(stateStore, ctx, now);
-        cycleState.setScalingTracking(scalingTracking);
-        cycleState.setScalingHistory(scalingHistory);
-        // A scaling tracking without an end time gets created whenever a scaling decision is
-        // applied. Here, we record the end time for it (collect is only called when the job
-        // transitions back into the RUNNING state).
-        if (scalingTracking.recordRestartDurationIfTrackedAndParallelismMatches(
-                jobRunningTs, topology, scalingHistory)) {
-            stateStore.storeScalingTracking(ctx, scalingTracking);
-        }
-
-        // We require at least 2 metric collections for evaluation as required by rate computations
-        // from accumulated metrics.
-        if (metricHistory.size() < 2) {
-            return false;
-        }
-        LOG.debug("Collected metrics: {}", collectedMetrics);
-
-        // Scaling tracking data contains previous restart times that are taken into account.
-        cycleState.setRestartTime(scalingTracking.getMaxRestartTimeOrDefault(conf));
-        return true;
+        return collectedMetrics;
     }
 
     private int removeMetricsBefore(

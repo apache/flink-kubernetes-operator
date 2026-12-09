@@ -54,6 +54,8 @@ public interface AutoScalerStateStore<KEY, Context extends JobAutoScalerContext<
 
     ScalingTracking getScalingTracking(Context jobContext) throws Exception;
 
+    void removeScalingTracking(Context jobContext) throws Exception;
+
     void removeScalingHistory(Context jobContext) throws Exception;
 
     void storeCollectedMetrics(Context jobContext, SortedMap<Instant, CollectedMetrics> metrics)
@@ -84,6 +86,8 @@ public interface AutoScalerStateStore<KEY, Context extends JobAutoScalerContext<
 
     @Nonnull
     DelayedScaleDown getDelayedScaleDown(Context jobContext) throws Exception;
+
+    void removeDelayedScaleDown(Context jobContext) throws Exception;
 
     /** Removes all data from this context. Flush still needs to be called. */
     void clearAll(Context jobContext) throws Exception;

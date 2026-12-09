@@ -19,7 +19,9 @@
 package org.apache.flink.kubernetes.operator.config;
 
 import org.apache.flink.annotation.VisibleForTesting;
+import org.apache.flink.autoscaler.config.AutoResumeOptions;
 import org.apache.flink.autoscaler.config.AutoScalerOptions;
+import org.apache.flink.autoscaler.config.AutoSuspendOptions;
 import org.apache.flink.configuration.ConfigOption;
 import org.apache.flink.configuration.Configuration;
 import org.apache.flink.configuration.GlobalConfiguration;
@@ -370,7 +372,10 @@ public class FlinkConfigManager implements AutoCloseable {
                     .forEach(
                             (k, v) -> {
                                 if (k.startsWith(K8S_OP_CONF_PREFIX)
-                                        || k.startsWith(AutoScalerOptions.AUTOSCALER_CONF_PREFIX)) {
+                                        || k.startsWith(AutoScalerOptions.AUTOSCALER_CONF_PREFIX)
+                                        || k.startsWith(AutoSuspendOptions.AUTO_SUSPEND_CONF_PREFIX)
+                                        || k.startsWith(
+                                                AutoResumeOptions.AUTO_RESUME_CONF_PREFIX)) {
                                     conf.setString(k, v);
                                 }
                             });

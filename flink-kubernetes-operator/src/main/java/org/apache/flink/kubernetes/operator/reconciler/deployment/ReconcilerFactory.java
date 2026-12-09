@@ -23,6 +23,7 @@ import org.apache.flink.kubernetes.operator.api.FlinkDeployment;
 import org.apache.flink.kubernetes.operator.api.Mode;
 import org.apache.flink.kubernetes.operator.api.spec.KubernetesDeploymentMode;
 import org.apache.flink.kubernetes.operator.api.status.FlinkDeploymentStatus;
+import org.apache.flink.kubernetes.operator.autofeatures.AutoFeatures;
 import org.apache.flink.kubernetes.operator.autoscaler.KubernetesJobAutoScalerContext;
 import org.apache.flink.kubernetes.operator.reconciler.Reconciler;
 import org.apache.flink.kubernetes.operator.utils.EventRecorder;
@@ -38,7 +39,7 @@ public class ReconcilerFactory {
 
     private final EventRecorder eventRecorder;
     private final StatusRecorder<FlinkDeployment, FlinkDeploymentStatus> deploymentStatusRecorder;
-    private final JobAutoScaler<ResourceID, KubernetesJobAutoScalerContext> autoscaler;
+    private final AutoFeatures autoFeatures;
     private final Map<Tuple2<Mode, KubernetesDeploymentMode>, Reconciler<FlinkDeployment>>
             reconcilerMap;
 
@@ -46,9 +47,16 @@ public class ReconcilerFactory {
             EventRecorder eventRecorder,
             StatusRecorder<FlinkDeployment, FlinkDeploymentStatus> deploymentStatusRecorder,
             JobAutoScaler<ResourceID, KubernetesJobAutoScalerContext> autoscaler) {
+        this(eventRecorder, deploymentStatusRecorder, new AutoFeatures(autoscaler, null, null));
+    }
+
+    public ReconcilerFactory(
+            EventRecorder eventRecorder,
+            StatusRecorder<FlinkDeployment, FlinkDeploymentStatus> deploymentStatusRecorder,
+            AutoFeatures autoFeatures) {
         this.eventRecorder = eventRecorder;
         this.deploymentStatusRecorder = deploymentStatusRecorder;
-        this.autoscaler = autoscaler;
+        this.autoFeatures = autoFeatures;
         this.reconcilerMap = new ConcurrentHashMap<>();
     }
 
@@ -63,7 +71,11 @@ public class ReconcilerFactory {
                             return new SessionReconciler(eventRecorder, deploymentStatusRecorder);
                         case APPLICATION:
                             return new ApplicationReconciler(
-                                    eventRecorder, deploymentStatusRecorder, autoscaler);
+                                    eventRecorder,
+                                    deploymentStatusRecorder,
+                                    autoFeatures.getAutoscaler(),
+                                    autoFeatures.getAutoSuspender(),
+                                    autoFeatures.getAutoResumer());
                         default:
                             throw new UnsupportedOperationException(
                                     String.format("Unsupported running mode: %s", modes.f0));
