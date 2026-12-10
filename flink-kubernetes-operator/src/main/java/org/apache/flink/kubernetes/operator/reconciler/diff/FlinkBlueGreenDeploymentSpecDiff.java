@@ -27,6 +27,8 @@ import org.apache.flink.kubernetes.operator.api.spec.KubernetesDeploymentMode;
 
 import lombok.NonNull;
 
+import static org.apache.flink.kubernetes.operator.utils.bluegreen.BlueGreenTransitionUtils.isGateEnabled;
+
 /**
  * Diff class for comparing FlinkBlueGreenDeploymentSpec objects. Provides specialized comparison
  * logic that delegates nested FlinkDeploymentSpec comparison to ReflectiveDiffBuilder.
@@ -57,6 +59,12 @@ public class FlinkBlueGreenDeploymentSpecDiff {
      * @return BlueGreenDiffType indicating the type of difference found
      */
     public BlueGreenDiffType compare() {
+        // gate.enabled is immutable after the initial deployment. A missing gate counts as
+        // disabled, so that explicitly disabling it on an existing deployment is not rejected.
+        if (isGateEnabled(left) != isGateEnabled(right)) {
+            return BlueGreenDiffType.IMMUTABLE_FIELD_CHANGED;
+        }
+
         FlinkDeploymentSpec leftSpec = left.getTemplate().getSpec();
         FlinkDeploymentSpec rightSpec = right.getTemplate().getSpec();
 

@@ -42,5 +42,8 @@ public class FlinkBlueGreenDeploymentSpec {
 
     @Nullable private IngressSpec ingress;
 
+    /** The gate transitions go through. Without one, a transition switches whole deployments. */
+    @Nullable private GateSpec gate;
+
     private FlinkDeploymentTemplateSpec template;
 }
