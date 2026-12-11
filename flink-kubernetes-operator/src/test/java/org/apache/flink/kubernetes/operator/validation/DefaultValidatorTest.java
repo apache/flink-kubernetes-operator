@@ -1240,16 +1240,44 @@ public class DefaultValidatorTest {
     }
 
     @Test
-    public void testSpecIsValidatedWithoutMemoryTuningOverrides() {
-        // The autoscaler applies its memory tuning only to the deployed config, so a spec that
-        // deploys only with the tuning applied fails whenever the tuning is absent.
-        testError(
+    public void testTaskManagerMemoryIsNotValidatedWithMemoryTuning() {
+        Consumer<FlinkDeployment> memoryTuning =
                 dep -> {
                     var conf = dep.getSpec().getFlinkConfiguration();
                     conf.put(AutoScalerOptions.AUTOSCALER_ENABLED.key(), "true");
                     conf.put(AutoScalerOptions.MEMORY_TUNING_ENABLED.key(), "true");
-                    conf.put(NETWORK_MEMORY_MAX.key(), "32m");
-                },
+                };
+        Consumer<FlinkDeployment> tmNetworkMaxBelowMin =
+                dep -> dep.getSpec().getFlinkConfiguration().put(NETWORK_MEMORY_MAX.key(), "32m");
+
+        // The autoscaler deploys its tuned TaskManager memory instead of the spec's.
+        testSuccess(memoryTuning.andThen(tmNetworkMaxBelowMin));
+
+        // The JobManager memory is not tuned.
+        testError(
+                memoryTuning.andThen(
+                        dep ->
+                                dep.getSpec()
+                                        .getFlinkConfiguration()
+                                        .put(JVM_OVERHEAD_MAX.key(), "32m")),
+                "JobManager memory configuration failed");
+
+        // Without the autoscaler, or without a job to autoscale, nothing is tuned.
+        testError(
+                memoryTuning
+                        .andThen(
+                                dep ->
+                                        dep.getSpec()
+                                                .getFlinkConfiguration()
+                                                .put(
+                                                        AutoScalerOptions.AUTOSCALER_ENABLED.key(),
+                                                        "false"))
+                        .andThen(tmNetworkMaxBelowMin),
+                "TaskManager memory configuration failed");
+        testError(
+                memoryTuning
+                        .andThen(dep -> dep.getSpec().setJob(null))
+                        .andThen(tmNetworkMaxBelowMin),
                 "TaskManager memory configuration failed");
     }
 

@@ -128,7 +128,7 @@ public class DefaultValidator implements FlinkResourceValidator {
                         KubernetesDeploymentMode.getDeploymentMode(spec),
                         effectiveConfig),
                 validateJmSpec(spec.getJobManager(), effectiveConfig),
-                validateTmSpec(spec.getTaskManager(), effectiveConfig),
+                validateTmSpec(spec.getTaskManager(), spec.getJob(), effectiveConfig),
                 validateSpecChange(deployment),
                 validateServiceAccount(spec.getServiceAccount()),
                 validateAutoScalerFlinkConfiguration(effectiveConfig));
@@ -409,9 +409,10 @@ public class DefaultValidator implements FlinkResourceValidator {
         return Optional.empty();
     }
 
-    private Optional<String> validateTmSpec(TaskManagerSpec tmSpec, Map<String, String> confMap) {
+    private Optional<String> validateTmSpec(
+            TaskManagerSpec tmSpec, @Nullable JobSpec job, Map<String, String> confMap) {
         if (tmSpec == null) {
-            return validateTmMemoryConfig(null, null, confMap);
+            return validateTmMemoryConfig(null, null, job, confMap);
         }
 
         return firstPresent(
@@ -421,13 +422,19 @@ public class DefaultValidator implements FlinkResourceValidator {
                 .or(
                         () ->
                                 validateTmMemoryConfig(
-                                        tmSpec.getResources(), tmSpec.getResource(), confMap));
+                                        tmSpec.getResources(), tmSpec.getResource(), job, confMap));
     }
 
     private static Optional<String> validateTmMemoryConfig(
             @Nullable ResourceRequirements resources,
             @Nullable Resource resource,
+            @Nullable JobSpec job,
             Map<String, String> confMap) {
+        if (isTaskManagerMemoryTuned(job, confMap)) {
+            // The autoscaler deploys its tuned TaskManager memory configuration instead of the
+            // spec's, so the spec's alone would reject deployments that deploy fine.
+            return Optional.empty();
+        }
         return validateMemoryConfig(
                 "TaskManager",
                 "spec.taskManager",
@@ -440,6 +447,14 @@ public class DefaultValidator implements FlinkResourceValidator {
                                 TaskExecutorProcessUtils
                                         .getConfigurationMapLegacyTaskManagerHeapSizeToConfigOption(
                                                 conf, TaskManagerOptions.TOTAL_PROCESS_MEMORY)));
+    }
+
+    private static boolean isTaskManagerMemoryTuned(
+            @Nullable JobSpec job, Map<String, String> confMap) {
+        final Configuration conf = Configuration.fromMap(confMap);
+        return job != null
+                && conf.get(AutoScalerOptions.AUTOSCALER_ENABLED)
+                && conf.get(AutoScalerOptions.MEMORY_TUNING_ENABLED);
     }
 
     /**
