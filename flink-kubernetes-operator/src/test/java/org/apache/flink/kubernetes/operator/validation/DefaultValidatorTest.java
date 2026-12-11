@@ -28,6 +28,7 @@ import org.apache.flink.kubernetes.configuration.KubernetesConfigOptions;
 import org.apache.flink.kubernetes.highavailability.KubernetesHaServicesFactory;
 import org.apache.flink.kubernetes.operator.TestUtils;
 import org.apache.flink.kubernetes.operator.api.AbstractFlinkResource;
+import org.apache.flink.kubernetes.operator.api.CrdConstants;
 import org.apache.flink.kubernetes.operator.api.FlinkDeployment;
 import org.apache.flink.kubernetes.operator.api.FlinkSessionJob;
 import org.apache.flink.kubernetes.operator.api.FlinkStateSnapshot;
@@ -40,6 +41,7 @@ import org.apache.flink.kubernetes.operator.api.spec.JobReference;
 import org.apache.flink.kubernetes.operator.api.spec.JobSpec;
 import org.apache.flink.kubernetes.operator.api.spec.JobState;
 import org.apache.flink.kubernetes.operator.api.spec.KubernetesDeploymentMode;
+import org.apache.flink.kubernetes.operator.api.spec.Resource;
 import org.apache.flink.kubernetes.operator.api.spec.SavepointSpec;
 import org.apache.flink.kubernetes.operator.api.spec.TaskManagerSpec;
 import org.apache.flink.kubernetes.operator.api.spec.UpgradeMode;
@@ -72,9 +74,12 @@ import java.util.concurrent.ThreadLocalRandom;
 import java.util.function.Consumer;
 
 import static org.apache.flink.configuration.JobManagerOptions.JVM_HEAP_MEMORY;
+import static org.apache.flink.configuration.JobManagerOptions.JVM_OVERHEAD_MAX;
 import static org.apache.flink.configuration.TaskManagerOptions.MANAGED_MEMORY_SIZE;
+import static org.apache.flink.configuration.TaskManagerOptions.NETWORK_MEMORY_MAX;
 import static org.apache.flink.configuration.TaskManagerOptions.TASK_HEAP_MEMORY;
 import static org.apache.flink.configuration.TaskManagerOptions.TOTAL_FLINK_MEMORY;
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
@@ -289,7 +294,7 @@ public class DefaultValidatorTest {
         testSuccessDeprecatedResource(
                 dep -> dep.getSpec().getTaskManager().getResource().setMemory("1G"));
         testSuccessDeprecatedResource(
-                dep -> dep.getSpec().getTaskManager().getResource().setMemory("100"));
+                dep -> dep.getSpec().getTaskManager().getResource().setMemory("2147483648"));
 
         // Test resource validation with k8s specification
         testSuccessDeprecatedResource(
@@ -305,16 +310,16 @@ public class DefaultValidatorTest {
                 "JobManager resource memory parse error");
         testErrorDeprecatedResource(
                 dep -> dep.getSpec().getTaskManager().getResource().setMemory(null),
-                "TaskManager resource memory must be defined using `spec.taskManager.resource.memory`");
+                "TaskManager memory is not set in `spec.taskManager.resources.requests.memory`");
         testErrorDeprecatedResource(
                 dep -> dep.getSpec().getJobManager().getResource().setMemory(null),
-                "JobManager resource memory must be defined using `spec.jobManager.resource.memory`");
+                "JobManager memory is not set in `spec.jobManager.resources.requests.memory`");
         testErrorDeprecatedResource(
                 dep -> {
                     dep.getSpec().getTaskManager().getResource().setMemory(null);
                     dep.getSpec().setFlinkConfiguration(Map.of(TASK_HEAP_MEMORY.key(), "1024m"));
                 },
-                "TaskManager resource memory must be defined using `spec.taskManager.resource.memory`");
+                "TaskManager memory is not set in `spec.taskManager.resources.requests.memory`");
 
         testSuccessDeprecatedResource(
                 dep -> {
@@ -1110,6 +1115,186 @@ public class DefaultValidatorTest {
                                 KubernetesOperatorConfigOptions.JOB_PARALLELISM_DERIVE_FROM_REPLICAS
                                         .key(),
                                 "false");
+    }
+
+    @Test
+    public void testInconsistentMemoryConfigurationIsRejected() {
+        Consumer<FlinkDeployment> tmNetworkMaxBelowMin =
+                dep -> dep.getSpec().getFlinkConfiguration().put(NETWORK_MEMORY_MAX.key(), "32m");
+        Consumer<FlinkDeployment> jmOverheadMaxBelowMin =
+                dep -> dep.getSpec().getFlinkConfiguration().put(JVM_OVERHEAD_MAX.key(), "32m");
+
+        assertThat(validationError(tmNetworkMaxBelowMin))
+                .startsWith("TaskManager memory configuration failed")
+                .endsWith(
+                        "(taskmanager.memory.process.size is set from spec.taskManager.resources)");
+        assertThat(validationError(withDeprecatedResource(tmNetworkMaxBelowMin)))
+                .startsWith("TaskManager memory configuration failed")
+                .endsWith(
+                        "(taskmanager.memory.process.size is set from spec.taskManager.resource)");
+        assertThat(validationError(jmOverheadMaxBelowMin))
+                .startsWith("JobManager memory configuration failed")
+                .endsWith("(jobmanager.memory.process.size is set from spec.jobManager.resources)");
+        assertThat(validationError(withDeprecatedResource(jmOverheadMaxBelowMin)))
+                .startsWith("JobManager memory configuration failed")
+                .endsWith("(jobmanager.memory.process.size is set from spec.jobManager.resource)");
+    }
+
+    @Test
+    public void testInconsistentFlinkConfigurationMemoryIsRejected() {
+        assertThat(
+                        validationError(
+                                withDeprecatedResource(
+                                        dep -> {
+                                            dep.getSpec().getTaskManager().setResource(null);
+                                            var conf = dep.getSpec().getFlinkConfiguration();
+                                            conf.put("taskmanager.memory.process.size", "2g");
+                                            conf.put(NETWORK_MEMORY_MAX.key(), "32m");
+                                        })))
+                .startsWith(
+                        "TaskManager memory is not set in"
+                                + " `spec.taskManager.resources.requests.memory` or"
+                                + " `spec.taskManager.resource.memory`, and flinkConfiguration does"
+                                + " not define a valid one:"
+                                + " TaskManager memory configuration failed");
+    }
+
+    @Test
+    public void testLegacyHeapIsInterpretedAsOnDeploy() {
+        // With the spec memory set, deploy ignores the legacy heap option.
+        testSuccess(
+                dep -> dep.getSpec().getFlinkConfiguration().put("jobmanager.heap.size", "100m"));
+        testSuccess(
+                dep -> dep.getSpec().getFlinkConfiguration().put("taskmanager.heap.size", "100m"));
+
+        // Without it, deploy reads the legacy heap option as the total process memory.
+        testErrorDeprecatedResource(
+                dep -> {
+                    dep.getSpec().getJobManager().setResource(null);
+                    dep.getSpec().getFlinkConfiguration().put("jobmanager.heap.size", "100m");
+                },
+                "JobManager memory is not set in");
+        testSuccessDeprecatedResource(
+                dep -> {
+                    dep.getSpec().getJobManager().setResource(null);
+                    var conf = dep.getSpec().getFlinkConfiguration();
+                    conf.put("jobmanager.heap.size", "2g");
+                    conf.put("jobmanager.memory.process.size", "1g");
+                });
+        testSuccessDeprecatedResource(
+                dep -> {
+                    dep.getSpec().getTaskManager().setResource(null);
+                    dep.getSpec().getFlinkConfiguration().put("taskmanager.heap.size", "2g");
+                });
+    }
+
+    @Test
+    public void testDeprecatedResourceMemoryIsIgnoredWhenResourcesAreSet() {
+        var cpuOnly =
+                new ResourceRequirementsBuilder()
+                        .withRequests(Map.of(CrdConstants.CPU, new Quantity("1")))
+                        .build();
+        testError(
+                dep -> {
+                    dep.getSpec().getTaskManager().setResources(cpuOnly);
+                    dep.getSpec().getTaskManager().setResource(new Resource(1.0, "2048m", "2G"));
+                },
+                "TaskManager memory is not set in");
+        testError(
+                dep -> {
+                    dep.getSpec().getJobManager().setResources(cpuOnly);
+                    dep.getSpec().getJobManager().setResource(new Resource(1.0, "2048m", "2G"));
+                },
+                "JobManager memory is not set in");
+
+        // A memory that cannot deploy in the ignored resource field doesn't fail validation.
+        testSuccess(
+                dep -> {
+                    dep.getSpec().getTaskManager().setResource(new Resource(1.0, "100", null));
+                    dep.getSpec().getJobManager().setResource(new Resource(1.0, "100", null));
+                });
+    }
+
+    @Test
+    public void testMemorySetOnlyThroughLimits() {
+        Consumer<FlinkDeployment> tmMemoryInLimits =
+                dep ->
+                        dep.getSpec()
+                                .getTaskManager()
+                                .setResources(
+                                        new ResourceRequirementsBuilder()
+                                                .withLimits(
+                                                        Map.of(
+                                                                CrdConstants.MEMORY,
+                                                                new Quantity("2Gi")))
+                                                .build());
+
+        testSuccess(tmMemoryInLimits);
+        testError(
+                tmMemoryInLimits.andThen(
+                        dep ->
+                                dep.getSpec()
+                                        .getFlinkConfiguration()
+                                        .put(NETWORK_MEMORY_MAX.key(), "32m")),
+                "TaskManager memory configuration failed");
+    }
+
+    @Test
+    public void testTaskManagerMemoryIsNotValidatedWithMemoryTuning() {
+        Consumer<FlinkDeployment> memoryTuning =
+                dep -> {
+                    var conf = dep.getSpec().getFlinkConfiguration();
+                    conf.put(AutoScalerOptions.AUTOSCALER_ENABLED.key(), "true");
+                    conf.put(AutoScalerOptions.MEMORY_TUNING_ENABLED.key(), "true");
+                };
+        Consumer<FlinkDeployment> tmNetworkMaxBelowMin =
+                dep -> dep.getSpec().getFlinkConfiguration().put(NETWORK_MEMORY_MAX.key(), "32m");
+
+        // The autoscaler deploys its tuned TaskManager memory instead of the spec's.
+        testSuccess(memoryTuning.andThen(tmNetworkMaxBelowMin));
+
+        // The JobManager memory is not tuned.
+        testError(
+                memoryTuning.andThen(
+                        dep ->
+                                dep.getSpec()
+                                        .getFlinkConfiguration()
+                                        .put(JVM_OVERHEAD_MAX.key(), "32m")),
+                "JobManager memory configuration failed");
+
+        // Without the autoscaler, or without a job to autoscale, nothing is tuned.
+        testError(
+                memoryTuning
+                        .andThen(
+                                dep ->
+                                        dep.getSpec()
+                                                .getFlinkConfiguration()
+                                                .put(
+                                                        AutoScalerOptions.AUTOSCALER_ENABLED.key(),
+                                                        "false"))
+                        .andThen(tmNetworkMaxBelowMin),
+                "TaskManager memory configuration failed");
+        testError(
+                memoryTuning
+                        .andThen(dep -> dep.getSpec().setJob(null))
+                        .andThen(tmNetworkMaxBelowMin),
+                "TaskManager memory configuration failed");
+    }
+
+    private String validationError(Consumer<FlinkDeployment> deploymentModifier) {
+        FlinkDeployment deployment = TestUtils.buildApplicationCluster();
+        deploymentModifier.accept(deployment);
+        return validator
+                .validateDeployment(deployment)
+                .orElseThrow(() -> new AssertionError("Expected a validation error"));
+    }
+
+    private static Consumer<FlinkDeployment> withDeprecatedResource(
+            Consumer<FlinkDeployment> deploymentModifier) {
+        return dep -> {
+            TestUtils.useDeprecatedResource(dep);
+            deploymentModifier.accept(dep);
+        };
     }
 
     private void testSuccess(Consumer<FlinkDeployment> deploymentModifier) {

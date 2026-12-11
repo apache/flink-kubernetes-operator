@@ -20,6 +20,7 @@ package org.apache.flink.kubernetes.operator.controller;
 import org.apache.flink.configuration.CheckpointingOptions;
 import org.apache.flink.configuration.Configuration;
 import org.apache.flink.configuration.RestOptions;
+import org.apache.flink.configuration.TaskManagerOptions;
 import org.apache.flink.kubernetes.operator.TestUtils;
 import org.apache.flink.kubernetes.operator.TestingFlinkService;
 import org.apache.flink.kubernetes.operator.api.FlinkDeployment;
@@ -894,6 +895,28 @@ public class FlinkDeploymentControllerTest {
         assertEquals(
                 JobManagerDeploymentStatus.READY,
                 appCluster.getStatus().getJobManagerDeploymentStatus());
+    }
+
+    @Test
+    public void verifyInconsistentMemoryUpdateKeepsRunningJob() throws Exception {
+        FlinkDeployment appCluster = TestUtils.buildApplicationCluster();
+        verifyReconcileNormalLifecycle(appCluster);
+        var reconciliationStatus = appCluster.getStatus().getReconciliationStatus();
+        var lastReconciledSpec = reconciliationStatus.getLastReconciledSpec();
+
+        appCluster
+                .getSpec()
+                .getFlinkConfiguration()
+                .put(TaskManagerOptions.NETWORK_MEMORY_MAX.key(), "32m");
+        testController.reconcile(appCluster, context);
+
+        assertThat(appCluster.getStatus().getError())
+                .contains("TaskManager memory configuration failed");
+        assertThat(reconciliationStatus.getLastReconciledSpec()).isEqualTo(lastReconciledSpec);
+        assertThat(appCluster.getStatus().getJobManagerDeploymentStatus())
+                .isEqualTo(JobManagerDeploymentStatus.READY);
+        assertThat(appCluster.getStatus().getJobStatus().getState())
+                .isEqualTo(org.apache.flink.api.common.JobStatus.RUNNING);
     }
 
     @Test
