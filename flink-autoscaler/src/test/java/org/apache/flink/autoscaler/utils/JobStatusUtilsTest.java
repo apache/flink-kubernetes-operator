@@ -21,6 +21,8 @@ import org.apache.flink.api.common.JobID;
 import org.apache.flink.api.common.JobStatus;
 import org.apache.flink.api.common.RuntimeExecutionMode;
 import org.apache.flink.api.java.tuple.Tuple2;
+import org.apache.flink.configuration.Configuration;
+import org.apache.flink.configuration.ExecutionOptions;
 import org.apache.flink.runtime.execution.ExecutionState;
 import org.apache.flink.runtime.messages.webmonitor.JobDetails;
 
@@ -29,6 +31,8 @@ import org.junit.jupiter.api.Test;
 import java.util.Arrays;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** Test for {@link JobStatusUtils}. */
 class JobStatusUtilsTest {
@@ -121,5 +125,15 @@ class JobStatusUtilsTest {
                 System.currentTimeMillis(),
                 countPerState,
                 numTasks);
+    }
+
+    @Test
+    void isBatchJobTreatsUnparseableRuntimeModeAsStreaming() {
+        var conf = new Configuration();
+        conf.setString(ExecutionOptions.RUNTIME_MODE.key(), "BACTH");
+        assertFalse(JobStatusUtils.isBatchJob(conf));
+
+        conf.set(ExecutionOptions.RUNTIME_MODE, RuntimeExecutionMode.BATCH);
+        assertTrue(JobStatusUtils.isBatchJob(conf));
     }
 }

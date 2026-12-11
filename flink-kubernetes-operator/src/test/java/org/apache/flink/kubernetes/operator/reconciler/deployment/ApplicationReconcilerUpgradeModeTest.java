@@ -972,8 +972,7 @@ public class ApplicationReconcilerUpgradeModeTest extends OperatorTestBase {
     }
 
     @Test
-    public void testSuspendBatchJobWithSavepointUpgradeModeFallsBackToLastStateWithoutSavepoint()
-            throws Exception {
+    public void testSuspendBatchJobWithSavepointUpgradeModeUpgradesStateless() throws Exception {
         var deployment = TestUtils.buildApplicationCluster();
         deployment
                 .getSpec()
@@ -990,13 +989,36 @@ public class ApplicationReconcilerUpgradeModeTest extends OperatorTestBase {
         assertThat(TestUtils.getFlinkStateSnapshotsForResource(kubernetesClient, deployment))
                 .isEmpty();
         assertEquals(
-                UpgradeMode.LAST_STATE,
+                UpgradeMode.STATELESS,
                 deployment
                         .getStatus()
                         .getReconciliationStatus()
                         .deserializeLastReconciledSpec()
                         .getJob()
                         .getUpgradeMode());
+    }
+
+    @Test
+    public void testSuspendRunningBatchJobWithLastStateFallbackDisabledCancelsJob()
+            throws Exception {
+        var deployment = TestUtils.buildApplicationCluster();
+        var conf = deployment.getSpec().getFlinkConfiguration();
+        conf.put(ExecutionOptions.RUNTIME_MODE.key(), RuntimeExecutionMode.BATCH.name());
+        conf.put(
+                KubernetesOperatorConfigOptions.OPERATOR_JOB_UPGRADE_LAST_STATE_FALLBACK_ENABLED
+                        .key(),
+                "false");
+        deployment.getSpec().getJob().setUpgradeMode(UpgradeMode.SAVEPOINT);
+
+        reconciler.reconcile(deployment, context);
+        verifyAndSetRunningJobsToStatus(deployment, flinkService.listJobs());
+
+        deployment.getSpec().getJob().setState(JobState.SUSPENDED);
+        reconciler.reconcile(deployment, context);
+
+        assertEquals(0, flinkService.getRunningCount());
+        assertThat(TestUtils.getFlinkStateSnapshotsForResource(kubernetesClient, deployment))
+                .isEmpty();
     }
 
     @Test

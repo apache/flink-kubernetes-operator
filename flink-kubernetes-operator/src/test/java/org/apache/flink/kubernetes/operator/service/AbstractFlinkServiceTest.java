@@ -776,6 +776,27 @@ public class AbstractFlinkServiceTest {
     }
 
     @Test
+    public void getJobStatusReportsUnparseableRuntimeModeAsStreamingTest() throws Exception {
+        var testingClusterClient =
+                new TestingClusterClient<>(configuration, TestUtils.TEST_DEPLOYMENT_NAME);
+        var flinkService = new TestingService(testingClusterClient);
+        var jobId = new JobID();
+        var tasksPerState = new int[ExecutionState.values().length];
+        tasksPerState[ExecutionState.RUNNING.ordinal()] = 1;
+        tasksPerState[ExecutionState.CREATED.ordinal()] = 1;
+        var jobDetails = new JobDetails(jobId, "job", 0, -1, 0, RUNNING, 0, tasksPerState, 2);
+        testingClusterClient.setRequestProcessor(
+                (headers, parameters, request) ->
+                        CompletableFuture.completedFuture(
+                                new MultipleJobsDetails(List.of(jobDetails))));
+
+        var conf = new Configuration(configuration);
+        conf.setString(ExecutionOptions.RUNTIME_MODE.key(), "BACTH");
+
+        assertThat(flinkService.getJobStatus(conf, jobId).get().getJobState()).isEqualTo(CREATED);
+    }
+
+    @Test
     public void deletionPropagationTest() {
         var propagation = new ArrayList<DeletionPropagation>();
         TestingService flinkService =

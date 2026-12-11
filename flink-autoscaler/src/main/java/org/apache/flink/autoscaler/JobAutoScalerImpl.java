@@ -91,7 +91,7 @@ public class JobAutoScalerImpl<KEY, Context extends JobAutoScalerContext<KEY>>
             }
 
             if (JobStatusUtils.isBatchJob(ctx.getConfiguration())) {
-                LOG.debug("Autoscaler does not scale BATCH jobs");
+                LOG.warn("Autoscaler is not applicable to BATCH jobs");
                 return;
             }
 

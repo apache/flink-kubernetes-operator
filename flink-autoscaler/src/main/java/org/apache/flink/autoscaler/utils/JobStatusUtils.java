@@ -39,7 +39,15 @@ public class JobStatusUtils {
     private static final Logger LOG = LoggerFactory.getLogger(JobStatusUtils.class);
 
     public static boolean isBatchJob(Configuration conf) {
-        return conf.get(ExecutionOptions.RUNTIME_MODE) == RuntimeExecutionMode.BATCH;
+        try {
+            return conf.get(ExecutionOptions.RUNTIME_MODE) == RuntimeExecutionMode.BATCH;
+        } catch (IllegalArgumentException e) {
+            LOG.warn(
+                    "Invalid {}, handling the job as STREAMING",
+                    ExecutionOptions.RUNTIME_MODE.key(),
+                    e);
+            return false;
+        }
     }
 
     public static List<JobStatusMessage> toJobStatusMessage(

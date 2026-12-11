@@ -117,6 +117,10 @@ When HA is enabled the `savepoint` upgrade mode may fall back to the `last-state
 {{< /hint >}}
 
 {{< hint info >}}
+Jobs with `execution.runtime-mode: BATCH` are always upgraded and suspended as `stateless`, whatever `upgradeMode` says: the running job is cancelled and the next run starts from empty state.
+{{< /hint >}}
+
+{{< hint info >}}
 A job cancellation that does not complete within `kubernetes.operator.resource.cleanup.timeout` (default `5 min`) is considered stuck. In `last-state` mode, or in `savepoint` mode with the last-state fallback enabled, the upgrade then continues from the HA metadata instead of waiting for the cancellation forever. Without HA metadata, or when `spec.flinkVersion` changes, the operator keeps waiting.
 {{< /hint >}}
 

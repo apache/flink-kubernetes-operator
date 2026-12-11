@@ -248,9 +248,16 @@ public abstract class AbstractJobReconciler<
         var status = resource.getStatus();
         var upgradeMode = resource.getSpec().getJob().getUpgradeMode();
 
+        boolean terminal = ReconciliationUtils.isJobInTerminalState(status);
         if (upgradeMode == UpgradeMode.STATELESS) {
             LOG.info("Stateless job, ready for upgrade");
-            return JobUpgrade.stateless(ReconciliationUtils.isJobInTerminalState(status));
+            return JobUpgrade.stateless(terminal);
+        }
+        if (JobStatusUtils.isBatchJob(ctx.getObserveConfig())) {
+            LOG.info(
+                    "BATCH job has no state to carry over, upgrading it as stateless instead of {}",
+                    upgradeMode);
+            return JobUpgrade.stateless(terminal);
         }
 
         if (useStatusSavepoint(ctx, status)) {
@@ -265,9 +272,7 @@ public abstract class AbstractJobReconciler<
             return JobUpgrade.savepoint(true);
         }
 
-        boolean streamingJobRunning =
-                ReconciliationUtils.isJobRunning(status)
-                        && !JobStatusUtils.isBatchJob(ctx.getObserveConfig());
+        boolean running = ReconciliationUtils.isJobRunning(status);
         boolean versionChanged =
                 flinkVersionChanged(
                         ReconciliationUtils.getDeployedSpec(resource), resource.getSpec());
@@ -289,7 +294,7 @@ public abstract class AbstractJobReconciler<
         }
 
         if (upgradeMode == UpgradeMode.SAVEPOINT) {
-            if (streamingJobRunning) {
+            if (running) {
                 LOG.info("Job is in running state, ready for upgrade with savepoint");
                 return JobUpgrade.savepoint(false);
             } else if (versionChanged || lastStateFallbackEnabled(deployConfig)) {
@@ -312,7 +317,7 @@ public abstract class AbstractJobReconciler<
                         !StringUtils.isNullOrWhitespaceOnly(
                                 ctx.getObserveConfig()
                                         .get(CheckpointingOptions.SAVEPOINT_DIRECTORY));
-                if (streamingJobRunning && savepointPossible) {
+                if (running && savepointPossible) {
                     LOG.info("Using savepoint to upgrade Flink version");
                     return JobUpgrade.savepoint(false);
                 } else if (resource.getStatus().isJobCancellable()) {
@@ -326,7 +331,7 @@ public abstract class AbstractJobReconciler<
             }
 
             boolean cancellable = allowLastStateCancel(ctx);
-            if (streamingJobRunning) {
+            if (running) {
                 var mode = getUpgradeModeBasedOnStateAge(ctx, deployConfig, cancellable);
                 LOG.info("Job is running, using {} for last-state upgrade", mode);
                 return mode;
