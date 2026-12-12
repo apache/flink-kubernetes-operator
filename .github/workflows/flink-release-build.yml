@@ -1,0 +1,86 @@
+################################################################################
+#  Licensed to the Apache Software Foundation (ASF) under one
+#  or more contributor license agreements.  See the NOTICE file
+#  distributed with this work for additional information
+#  regarding copyright ownership.  The ASF licenses this file
+#  to you under the Apache License, Version 2.0 (the
+#  "License"); you may not use this file except in compliance
+#  with the License.  You may obtain a copy of the License at
+#
+#      http://www.apache.org/licenses/LICENSE-2.0
+#
+#  Unless required by applicable law or agreed to in writing, software
+#  distributed under the License is distributed on an "AS IS" BASIS,
+#  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+#  See the License for the specific language governing permissions and
+# limitations under the License.
+################################################################################
+
+name: Operator build against released Flink
+on:
+  workflow_dispatch:
+    inputs:
+      flink_version:
+        description: Published Flink Maven version (for example 2.3.0-jdk25.2)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  packages: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    env:
+      FLINK_VERSION: ${{ inputs.flink_version }}
+    steps:
+      - name: Validate release version
+        run: |
+          if [[ ! "$FLINK_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+-jdk25\.[0-9]+$ ]]; then
+            echo "::error::Expected a Maven release version such as 2.3.0-jdk25.2, not a Git tag or snapshot."
+            exit 1
+          fi
+
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+          server-id: flink-github
+          server-username: MAVEN_USERNAME
+          server-password: MAVEN_TOKEN
+
+      - name: Verify operator and webhook
+        env:
+          MAVEN_USERNAME: ${{ vars.FLINK_PACKAGES_USER || github.actor }}
+          MAVEN_TOKEN: ${{ secrets.FLINK_PACKAGES_READ_TOKEN || github.token }}
+        run: |
+          mvn -B -ntp -Pflink-github-release "-Dflink.version=$FLINK_VERSION" \
+            "-Dmaven.repo.local=$RUNNER_TEMP/flink-release-m2" -Dit.skip=false \
+            -pl flink-kubernetes-operator,flink-kubernetes-webhook -am clean verify
+
+      - name: Stage both shaded JARs
+        run: |
+          mkdir -p "$RUNNER_TEMP/operator-jars"
+          for module in flink-kubernetes-operator flink-kubernetes-webhook; do
+            cp "$module/target/$module"-*-shaded.jar "$RUNNER_TEMP/operator-jars/"
+          done
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: operator-jars-flink-${{ inputs.flink_version }}
+          path: ${{ runner.temp }}/operator-jars/*.jar
+          if-no-files-found: error
+
+      - name: Retain test reports even if Maven fails
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: operator-test-reports
+          path: |
+            **/target/surefire-reports/
+            **/target/failsafe-reports/
