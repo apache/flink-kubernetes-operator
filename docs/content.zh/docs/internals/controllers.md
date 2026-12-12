@@ -212,6 +212,7 @@ The configured upgrade mode is always respected where state is at stake, with de
 | Situation                             | Decision                                                                                                                                                                                                                                                                                             |
 |---------------------------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | `stateless` mode                      | Cancel the running job, restart from empty state                                                                                                                                                                                                                                                     |
+| `BATCH` runtime mode                  | Cancel the running job, restart from empty state, whatever the upgrade mode                                                                                                                                                                                                                          |
 | Healthy running job, `savepoint` mode | Suspend with a savepoint, exactly as configured                                                                                                                                                                                                                                                      |
 | Job already in a terminal state       | Restore from the savepoint or checkpoint recorded in the status. Missing information fails the upgrade into [Job Management → Manual Recovery]({{< ref "docs/managing/job-management#manual-recovery" >}})                                                                                           |
 | `savepoint` mode, job not running     | Fall back to a `last-state` style upgrade when the fallback is enabled, otherwise wait                                                                                                                                                                                                               |
@@ -219,7 +220,7 @@ The configured upgrade mode is always respected where state is at stake, with de
 | Flink version change                  | Never through HA metadata: a savepoint when a directory is configured, otherwise cancel and restore from the retained checkpoint, otherwise wait                                                                                                                                                     |
 
 {{< hint info >}}
-The operator never changes a stateful mode to `stateless` on its own, that would mean silent state loss.
+The operator never changes a stateful mode to `stateless` on its own, that would mean silent state loss. The one exception is a job with `execution.runtime-mode: BATCH`, which has no state to carry over.
 {{< /hint >}}
 
 ### Application Specifics

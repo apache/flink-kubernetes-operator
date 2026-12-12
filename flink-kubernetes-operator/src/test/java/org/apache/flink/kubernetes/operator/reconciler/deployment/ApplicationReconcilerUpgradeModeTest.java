@@ -18,11 +18,13 @@
 package org.apache.flink.kubernetes.operator.reconciler.deployment;
 
 import org.apache.flink.api.common.JobID;
+import org.apache.flink.api.common.RuntimeExecutionMode;
 import org.apache.flink.api.java.tuple.Tuple2;
 import org.apache.flink.api.java.tuple.Tuple3;
 import org.apache.flink.autoscaler.NoopJobAutoscaler;
 import org.apache.flink.configuration.CheckpointingOptions;
 import org.apache.flink.configuration.Configuration;
+import org.apache.flink.configuration.ExecutionOptions;
 import org.apache.flink.configuration.HighAvailabilityOptions;
 import org.apache.flink.kubernetes.operator.OperatorTestBase;
 import org.apache.flink.kubernetes.operator.TestUtils;
@@ -967,6 +969,56 @@ public class ApplicationReconcilerUpgradeModeTest extends OperatorTestBase {
             assertNull(deployment.getStatus().getJobStatus().getUpgradeSavepointPath());
             assertNull(flinkService.listJobs().get(0).f0);
         }
+    }
+
+    @Test
+    public void testSuspendBatchJobWithSavepointUpgradeModeUpgradesStateless() throws Exception {
+        var deployment = TestUtils.buildApplicationCluster();
+        deployment
+                .getSpec()
+                .getFlinkConfiguration()
+                .put(ExecutionOptions.RUNTIME_MODE.key(), RuntimeExecutionMode.BATCH.name());
+        deployment.getSpec().getJob().setUpgradeMode(UpgradeMode.SAVEPOINT);
+
+        reconciler.reconcile(deployment, context);
+        verifyAndSetRunningJobsToStatus(deployment, flinkService.listJobs());
+
+        deployment.getSpec().getJob().setState(JobState.SUSPENDED);
+        reconciler.reconcile(deployment, context);
+
+        assertThat(TestUtils.getFlinkStateSnapshotsForResource(kubernetesClient, deployment))
+                .isEmpty();
+        assertEquals(
+                UpgradeMode.STATELESS,
+                deployment
+                        .getStatus()
+                        .getReconciliationStatus()
+                        .deserializeLastReconciledSpec()
+                        .getJob()
+                        .getUpgradeMode());
+    }
+
+    @Test
+    public void testSuspendRunningBatchJobWithLastStateFallbackDisabledCancelsJob()
+            throws Exception {
+        var deployment = TestUtils.buildApplicationCluster();
+        var conf = deployment.getSpec().getFlinkConfiguration();
+        conf.put(ExecutionOptions.RUNTIME_MODE.key(), RuntimeExecutionMode.BATCH.name());
+        conf.put(
+                KubernetesOperatorConfigOptions.OPERATOR_JOB_UPGRADE_LAST_STATE_FALLBACK_ENABLED
+                        .key(),
+                "false");
+        deployment.getSpec().getJob().setUpgradeMode(UpgradeMode.SAVEPOINT);
+
+        reconciler.reconcile(deployment, context);
+        verifyAndSetRunningJobsToStatus(deployment, flinkService.listJobs());
+
+        deployment.getSpec().getJob().setState(JobState.SUSPENDED);
+        reconciler.reconcile(deployment, context);
+
+        assertEquals(0, flinkService.getRunningCount());
+        assertThat(TestUtils.getFlinkStateSnapshotsForResource(kubernetesClient, deployment))
+                .isEmpty();
     }
 
     @Test

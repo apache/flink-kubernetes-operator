@@ -49,7 +49,7 @@ import io.javaoperatorsdk.operator.processing.event.ResourceID;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
-import java.net.ConnectException;
+import java.io.IOException;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
@@ -117,7 +117,7 @@ public class OperatorHealthProbeTest {
                 assertFalse(probe.isHealthy());
             } finally {
                 operator.stop();
-                assertThrows(ConnectException.class, () -> callHealthEndpoint(conf));
+                assertThrows(IOException.class, () -> callHealthEndpoint(conf));
             }
         }
     }

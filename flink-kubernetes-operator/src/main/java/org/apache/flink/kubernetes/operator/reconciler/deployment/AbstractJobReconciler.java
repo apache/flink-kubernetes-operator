@@ -20,6 +20,7 @@ package org.apache.flink.kubernetes.operator.reconciler.deployment;
 import org.apache.flink.annotation.VisibleForTesting;
 import org.apache.flink.api.common.JobID;
 import org.apache.flink.autoscaler.JobAutoScaler;
+import org.apache.flink.autoscaler.utils.JobStatusUtils;
 import org.apache.flink.configuration.CheckpointingOptions;
 import org.apache.flink.configuration.Configuration;
 import org.apache.flink.kubernetes.operator.api.AbstractFlinkResource;
@@ -247,9 +248,16 @@ public abstract class AbstractJobReconciler<
         var status = resource.getStatus();
         var upgradeMode = resource.getSpec().getJob().getUpgradeMode();
 
+        boolean terminal = ReconciliationUtils.isJobInTerminalState(status);
         if (upgradeMode == UpgradeMode.STATELESS) {
             LOG.info("Stateless job, ready for upgrade");
-            return JobUpgrade.stateless(ReconciliationUtils.isJobInTerminalState(status));
+            return JobUpgrade.stateless(terminal);
+        }
+        if (JobStatusUtils.isBatchJob(ctx.getObserveConfig())) {
+            LOG.info(
+                    "BATCH job has no state to carry over, upgrading it as stateless instead of {}",
+                    upgradeMode);
+            return JobUpgrade.stateless(terminal);
         }
 
         if (useStatusSavepoint(ctx, status)) {
@@ -703,6 +711,14 @@ public abstract class AbstractJobReconciler<
         }
         ReconciliationUtils.updateStatusForDeployedSpec(resource, deployConfig, clock);
         status.getReconciliationStatus().markReconciledSpecAsStable();
+    }
+
+    protected SuspendMode getDeletionSuspendMode(FlinkResourceContext<CR> ctx) {
+        var conf = ctx.getObserveConfig();
+        return conf.get(KubernetesOperatorConfigOptions.SAVEPOINT_ON_DELETION)
+                        && !JobStatusUtils.isBatchJob(conf)
+                ? SuspendMode.SAVEPOINT
+                : SuspendMode.STATELESS;
     }
 
     /**

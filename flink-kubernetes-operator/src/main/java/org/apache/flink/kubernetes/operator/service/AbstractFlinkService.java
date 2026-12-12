@@ -20,6 +20,7 @@ package org.apache.flink.kubernetes.operator.service;
 import org.apache.flink.annotation.VisibleForTesting;
 import org.apache.flink.api.common.JobID;
 import org.apache.flink.api.common.JobStatus;
+import org.apache.flink.api.common.RuntimeExecutionMode;
 import org.apache.flink.api.java.tuple.Tuple2;
 import org.apache.flink.autoscaler.config.AutoScalerOptions;
 import org.apache.flink.autoscaler.utils.JobStatusUtils;
@@ -301,6 +302,10 @@ public abstract class AbstractFlinkService implements FlinkService {
     @Override
     public Optional<JobStatusMessage> getJobStatus(Configuration conf, JobID jobId)
             throws Exception {
+        var runtimeMode =
+                JobStatusUtils.isBatchJob(conf)
+                        ? RuntimeExecutionMode.BATCH
+                        : RuntimeExecutionMode.STREAMING;
         try (var clusterClient = getClusterClient(conf)) {
             return clusterClient
                     .sendRequest(
@@ -315,7 +320,10 @@ public abstract class AbstractFlinkService implements FlinkService {
                                 return mjd.getJobs().stream()
                                         .filter(jd -> jd.getJobId().equals(jobId))
                                         .findAny()
-                                        .map(JobStatusUtils::toJobStatusMessage);
+                                        .map(
+                                                jd ->
+                                                        JobStatusUtils.toJobStatusMessage(
+                                                                jd, runtimeMode));
                             })
                     .get(operatorConfig.getFlinkClientTimeout().toSeconds(), TimeUnit.SECONDS);
         }

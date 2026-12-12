@@ -19,6 +19,7 @@ package org.apache.flink.autoscaler;
 
 import org.apache.flink.api.common.JobID;
 import org.apache.flink.api.common.JobStatus;
+import org.apache.flink.api.common.RuntimeExecutionMode;
 import org.apache.flink.autoscaler.config.AutoScalerOptions;
 import org.apache.flink.autoscaler.event.TestingEventCollector;
 import org.apache.flink.autoscaler.exceptions.NotReadyException;
@@ -33,6 +34,7 @@ import org.apache.flink.autoscaler.topology.JobTopology;
 import org.apache.flink.autoscaler.topology.VertexInfo;
 import org.apache.flink.autoscaler.tuning.ConfigChanges;
 import org.apache.flink.client.program.rest.RestClusterClient;
+import org.apache.flink.configuration.ExecutionOptions;
 import org.apache.flink.configuration.PipelineOptions;
 import org.apache.flink.configuration.TaskManagerOptions;
 import org.apache.flink.metrics.Gauge;
@@ -166,6 +168,19 @@ public class JobAutoScalerImplTest {
                 2, autoscaler.flinkMetrics.get(context.getJobKey()).getNumErrorsCount());
 
         assertEquals(0, autoscaler.flinkMetrics.get(context.getJobKey()).getNumScalingsCount());
+    }
+
+    @Test
+    void testBatchJobIsNotScaled() throws Exception {
+        context.getConfiguration().set(ExecutionOptions.RUNTIME_MODE, RuntimeExecutionMode.BATCH);
+        var autoscaler =
+                new JobAutoScalerImpl<>(
+                        null, null, null, eventCollector, scalingRealizer, stateStore);
+
+        autoscaler.scale(context);
+
+        assertEquals(0, autoscaler.flinkMetrics.get(context.getJobKey()).getNumErrorsCount());
+        assertThat(eventCollector.events).isEmpty();
     }
 
     @Test
