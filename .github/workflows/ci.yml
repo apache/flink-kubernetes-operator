@@ -181,6 +181,7 @@ jobs:
       test: test_application_operations.sh
   e2e_smoke_test_helm4:
     name: Smoke test (Helm 4)
+    needs: e2e_smoke_test
     uses: ./.github/workflows/e2e.yaml
     with:
       java-version: "17"

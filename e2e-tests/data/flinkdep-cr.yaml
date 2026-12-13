@@ -41,15 +41,6 @@ spec:
   serviceAccount: flink
   podTemplate:
     spec:
-      initContainers:
-        - name: artifacts-fetcher
-          image: busybox:1.35.0
-          imagePullPolicy: IfNotPresent
-          # Use wget or other tools to get user jars from remote storage
-          command: [ 'wget', 'STREAMING_EXAMPLES_JAR_URL', '-O', '/flink-artifact/myjob.jar' ]
-          volumeMounts:
-            - mountPath: /flink-artifact
-              name: flink-artifact
       containers:
         # Do not change the main container name
         - name: flink-main-container
@@ -59,13 +50,9 @@ spec:
             limits:
               ephemeral-storage: 2048Mi
           volumeMounts:
-            - mountPath: /opt/flink/usrlib
-              name: flink-artifact
             - mountPath: /opt/flink/volume
               name: flink-volume
       volumes:
-        - name: flink-artifact
-          emptyDir: { }
         - name: flink-volume
           persistentVolumeClaim:
             claimName: flink-example-statemachine
@@ -80,7 +67,7 @@ spec:
         memory: "1Gi"
         cpu: "0.5"
   job:
-    jarURI: local:///opt/flink/usrlib/myjob.jar
+    jarURI: local:///opt/flink/examples/streaming/StateMachineExample.jar
     entryClass: org.apache.flink.streaming.examples.statemachine.StateMachineExample
     parallelism: 2
     upgradeMode: last-state
