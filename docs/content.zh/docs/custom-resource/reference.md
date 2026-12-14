@@ -93,6 +93,7 @@ This serves as a full reference for the FlinkDeployment, FlinkSessionJob, FlinkS
 | ----------| ---- | ---- |
 | configuration | java.util.Map<java.lang.String,java.lang.String> |  |
 | ingress | org.apache.flink.kubernetes.operator.api.spec.IngressSpec |  |
+| gate | org.apache.flink.kubernetes.operator.api.spec.GateSpec | The gate transitions go through. Without one, a transition switches whole deployments. |
 | template | org.apache.flink.kubernetes.operator.api.spec.FlinkDeploymentTemplateSpec |  |
 
 ### FlinkDeploymentSpec
@@ -170,6 +171,17 @@ This serves as a full reference for the FlinkDeployment, FlinkSessionJob, FlinkS
 | v2_2 |  |
 | v2_3 |  |
 | v2_4 |  |
+
+### GateSpec
+**Class**: org.apache.flink.kubernetes.operator.api.spec.GateSpec
+
+**Description**: The gate a Blue/Green transition goes through. The jobs of both deployments run it, in their
+ code, and it decides record by record which of the two writes each record, so that the old
+ deployment hands over to the new one instead of both writing the same records while they overlap.
+
+| Parameter | Type | Docs |
+| ----------| ---- | ---- |
+| enabled | boolean | Whether transitions go through the gate. Set at creation, it cannot change afterwards: the hand-over needs the gate in the job that is already running. |
 
 ### IngressSpec
 **Class**: org.apache.flink.kubernetes.operator.api.spec.IngressSpec
