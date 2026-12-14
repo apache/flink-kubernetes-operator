@@ -32,8 +32,10 @@ import org.apache.flink.kubernetes.operator.api.status.SnapshotTriggerType;
 import org.apache.flink.kubernetes.operator.config.FlinkOperatorConfiguration;
 import org.apache.flink.kubernetes.operator.config.KubernetesOperatorConfigOptions;
 import org.apache.flink.kubernetes.operator.controller.FlinkResourceContext;
+import org.apache.flink.kubernetes.operator.exception.UpgradeFailureException;
 import org.apache.flink.kubernetes.operator.reconciler.ReconciliationUtils;
 import org.apache.flink.kubernetes.operator.reconciler.SnapshotType;
+import org.apache.flink.kubernetes.operator.reconciler.deployment.AbstractJobReconciler;
 import org.apache.flink.kubernetes.operator.utils.ConfigOptionUtils;
 import org.apache.flink.kubernetes.operator.utils.EventRecorder;
 import org.apache.flink.kubernetes.operator.utils.FlinkStateSnapshotUtils;
@@ -49,6 +51,7 @@ import java.util.Collection;
 import java.util.Comparator;
 import java.util.EnumSet;
 import java.util.HashSet;
+import java.util.Optional;
 import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Stream;
@@ -459,20 +462,40 @@ public class SnapshotObserver<
     }
 
     private void observeLatestCheckpoint(FlinkResourceContext<CR> ctx, String jobId) {
-        var status = ctx.getResource().getStatus();
+        var resource = ctx.getResource();
+        var status = resource.getStatus();
         var jobStatus = status.getJobStatus();
 
-        ctx.getFlinkService()
-                .getLastCheckpoint(JobID.fromHexString(jobId), ctx.getObserveConfig())
-                .ifPresentOrElse(
-                        snapshot -> jobStatus.setUpgradeSavepointPath(snapshot.getLocation()),
-                        () -> {
-                            if (ReconciliationUtils.isJobCancelled(status)) {
-                                // For cancelled jobs the observed savepoint is always definite,
-                                // so if empty we know the job doesn't have any
-                                // checkpoints/savepoints
-                                jobStatus.setUpgradeSavepointPath(null);
-                            }
-                        });
+        Optional<Savepoint> lastCheckpoint;
+        try {
+            lastCheckpoint =
+                    ctx.getFlinkService()
+                            .getLastCheckpoint(JobID.fromHexString(jobId), ctx.getObserveConfig());
+        } catch (UpgradeFailureException e) {
+            // An in-memory checkpoint can't be restored from. Mark the state unknown instead of
+            // throwing, so only a stateful restore fails and other spec changes go through.
+            LOG.warn("Cannot record the latest state of job {}: {}", jobId, e.getMessage());
+            eventRecorder.triggerEvent(
+                    resource,
+                    EventRecorder.Type.Warning,
+                    e.getReason(),
+                    e.getMessage(),
+                    EventRecorder.Component.Job,
+                    e.getReason(),
+                    ctx.getKubernetesClient());
+            jobStatus.setUpgradeSavepointPath(AbstractJobReconciler.LAST_STATE_DUMMY_SP_PATH);
+            return;
+        }
+
+        lastCheckpoint.ifPresentOrElse(
+                snapshot -> jobStatus.setUpgradeSavepointPath(snapshot.getLocation()),
+                () -> {
+                    if (ReconciliationUtils.isJobCancelled(status)) {
+                        // For cancelled jobs the observed savepoint is always definite,
+                        // so if empty we know the job doesn't have any
+                        // checkpoints/savepoints
+                        jobStatus.setUpgradeSavepointPath(null);
+                    }
+                });
     }
 }

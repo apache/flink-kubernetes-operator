@@ -483,6 +483,13 @@ public abstract class AbstractJobReconciler<
                                                 .getLastSavepoint())
                                 .flatMap(s -> Optional.ofNullable(s.getLocation()));
             }
+            // The marker is not a savepoint, it means the latest state is unknown.
+            if (savepointOpt.filter(LAST_STATE_DUMMY_SP_PATH::equals).isPresent()) {
+                throw new UpgradeFailureException(
+                        "Latest state of the job is unknown, possibly because its last checkpoint is not externally addressable. "
+                                + MSG_MANUAL_RESTORE_REQUIRED,
+                        "RestoreFailed");
+            }
         }
 
         deploy(ctx, spec, deployConfig, savepointOpt, requireHaMetadata);

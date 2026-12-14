@@ -33,6 +33,7 @@ import org.apache.flink.kubernetes.operator.api.status.ReconciliationState;
 import org.apache.flink.kubernetes.operator.config.FlinkConfigManager;
 import org.apache.flink.kubernetes.operator.config.KubernetesOperatorConfigOptions;
 import org.apache.flink.kubernetes.operator.observer.JobStatusObserver;
+import org.apache.flink.kubernetes.operator.reconciler.deployment.AbstractJobReconciler;
 import org.apache.flink.kubernetes.operator.service.CheckpointHistoryWrapper;
 import org.apache.flink.kubernetes.operator.utils.EventRecorder;
 import org.apache.flink.runtime.client.JobStatusMessage;
@@ -1060,21 +1061,20 @@ class FlinkSessionJobControllerTest {
                                         System.currentTimeMillis())),
                         Optional.empty()));
 
-        // Reconcile - should handle the UpgradeFailureException gracefully
         testController.events().clear();
         testController.reconcile(sessionJob, context);
 
         // Job status should reflect FINISHED, not be stuck at RECONCILING
         assertEquals(FINISHED, sessionJob.getStatus().getJobStatus().getState());
-
-        // Reconciliation status should reflect the error
         assertEquals(
                 ReconciliationState.DEPLOYED,
                 sessionJob.getStatus().getReconciliationStatus().getState());
 
-        // Error should be recorded about the non-externally-addressable checkpoint
-        assertNotNull(sessionJob.getStatus().getError());
-        assertTrue(sessionJob.getStatus().getError().contains("not externally addressable"));
+        // The observer no longer fails, it marks the latest state unknown
+        assertNull(sessionJob.getStatus().getError());
+        assertEquals(
+                AbstractJobReconciler.LAST_STATE_DUMMY_SP_PATH,
+                sessionJob.getStatus().getJobStatus().getUpgradeSavepointPath());
 
         // Verify warning event was emitted with the specific reason
         var errorEvent =
