@@ -34,7 +34,6 @@ jobs:
   build_image:
     runs-on: ubuntu-latest
     permissions:
-      packages: write
       contents: read
     steps:
       - name: Check out the repo
@@ -52,13 +51,6 @@ jobs:
         run: |
           docker buildx create --name builder --use || docker buildx use builder
           docker buildx inspect --bootstrap
-
-      - name: Log in to the Container registry
-        # Replaces docker/login-action.
-        # PRs do not push images, so skip login there.
-        if: github.event_name != 'pull_request'
-        run: |
-          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
 
       - name: Extract metadata (tags, labels) for Docker
         id: meta
@@ -103,7 +95,7 @@ jobs:
 
           echo "bake-file=${BAKE_FILE}" >> "${GITHUB_OUTPUT}"
 
-      - name: Build and push Docker images (supported platforms)
+      - name: Build Docker images (supported platforms)
         # Replaces docker/bake-action while preserving the same inputs:
         # - the checked-in docker-bake.hcl
         # - the generated metadata bake file from the previous step
@@ -114,7 +106,4 @@ jobs:
             -f "${{ steps.meta.outputs.bake-file }}"
             bake-platform
           )
-          if [[ "${{ github.event_name }}" != "pull_request" ]]; then
-            CMD+=(--push)
-          fi
           "${CMD[@]}"
