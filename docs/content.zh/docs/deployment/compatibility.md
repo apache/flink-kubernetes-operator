@@ -49,7 +49,7 @@ For example, when the API moves from `v1beta1` to `v1`, current jobs are guarant
 
 ### Resource Status Contents
 
-Currently, the `FlinkDeployment`, `FlinkSessionJob`, `FlinkStateSnapshot`, and `FlinkBlueGreenDeployment` resources carry very detailed status information, containing everything the operator needs to manage them.
+Currently, the `FlinkDeployment`, `FlinkSessionJob`, `FlinkStateSnapshot`, `FlinkBlueGreenDeployment`, and `FlinkMiniCluster` resources carry very detailed status information, containing everything the operator needs to manage them.
 Most of this information should be considered internal to operator logic and may change or disappear in the future.
 
 In general, the operator aims to slim the status down to only the information relevant to users and clients for the next major CRD version (`v1`).
@@ -71,7 +71,7 @@ The operator's Java types under `org.apache.flink.kubernetes.operator.*` and `or
 
 Custom plugins built against these interfaces are linked at compile time to the operator's published artifacts and to the Flink artifacts described in the [Operator's Bundled Flink Version](#operators-bundled-flink-version) section below. An operator upgrade that changes either contract may require a plugin rebuild. Plugin authors should track operator releases and rebuild plugins against the new artifacts before deploying a new operator image.
 
-The Java types published by the `flink-kubernetes-operator-api` module (package `org.apache.flink.kubernetes.operator.api.*`) are also `@Experimental`. This covers the `FlinkDeployment`, `FlinkSessionJob`, `FlinkStateSnapshot`, and `FlinkBlueGreenDeployment` classes together with their `spec` and `status` types. Code that builds or reads these resources programmatically in Java links against this module and is subject to the same evolution.
+The Java types published by the `flink-kubernetes-operator-api` module (package `org.apache.flink.kubernetes.operator.api.*`) are also `@Experimental`. This covers the `FlinkDeployment`, `FlinkSessionJob`, `FlinkStateSnapshot`, `FlinkBlueGreenDeployment`, and `FlinkMiniCluster` classes together with their `spec` and `status` types. Code that builds or reads these resources programmatically in Java links against this module and is subject to the same evolution.
 
 {{< hint warning >}}
 Using the public API classes from the `flink-kubernetes-operator-api` module carries no source or binary compatibility guarantee. These types may change once the CRD moves from `v1beta1` to `v1`, so Java code compiled against them may need to be updated and rebuilt for that release.
@@ -89,6 +89,8 @@ The Flink versions the operator can manage are enumerated by the `FlinkVersion` 
 | 1.19, 1.20, 2.0, 2.1, 2.2, 2.3, 2.4 | Supported           | Actively maintained. Recommended for new deployments.                                                                    |
 | 1.15, 1.16, 1.17, 1.18              | Deprecated          | Still accepted so existing jobs keep running. Plan to migrate off, as these versions may be removed in a future release. |
 | 1.13, 1.14                          | No longer supported | Rejected at validation. The operator emits an `UnsupportedFlinkVersion` warning event.                                   |
+
+`FlinkMiniCluster` resources need Flink 2.4 or later, because the Operator uses the `bin/minicluster.sh` launcher that was introduced in Flink 2.4. See [MiniCluster Deployments → Requirements]({{< ref "docs/managing/minicluster#requirements" >}}).
 
 ### Operator's Bundled Flink Version
 

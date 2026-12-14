@@ -59,7 +59,7 @@ backwards-compatible with the previous minor version of the operator.
 
 ### 2. Upgrading the CRDs
 
-This step upgrades the CRDs for the `FlinkDeployment`, `FlinkBlueGreenDeployment`, `FlinkSessionJob` and `FlinkStateSnapshot` resources.
+This step upgrades the CRDs for the `FlinkDeployment`, `FlinkBlueGreenDeployment`, `FlinkSessionJob`, `FlinkStateSnapshot` and `FlinkMiniCluster` resources.
 It must be completed manually and is not part of the Helm installation logic.
 
 ```sh
@@ -67,7 +67,10 @@ kubectl replace -f helm/flink-kubernetes-operator/crds/flinkdeployments.flink.ap
 kubectl replace -f helm/flink-kubernetes-operator/crds/flinkbluegreendeployments.flink.apache.org-v1.yml
 kubectl replace -f helm/flink-kubernetes-operator/crds/flinksessionjobs.flink.apache.org-v1.yml
 kubectl replace -f helm/flink-kubernetes-operator/crds/flinkstatesnapshots.flink.apache.org-v1.yml
+kubectl apply -f helm/flink-kubernetes-operator/crds/flinkminiclusters.flink.apache.org-v1.yml
 ```
+
+The `FlinkMiniCluster` CRD is new in this release, so it is created with `apply`. Helm doesn't install new CRDs on `helm upgrade`, so this step is needed even when upgrading with Helm.
 
 {{< hint warning >}}
 The `replace` command ensures that running deployments are unaffected.
