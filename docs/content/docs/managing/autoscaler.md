@@ -37,7 +37,7 @@ Once enabled, the autoscaler runs as a continuous loop alongside the reconciliat
 ## Requirements
 
 - **Streaming jobs**: the autoscaler scales streaming jobs, its whole model is built on continuously observed rates. Vertices that finish, such as bounded sources in a mixed pipeline, are automatically excluded from scaling. For batch workloads, parallelism is decided by Flink's own [Adaptive Batch Scheduler](https://nightlies.apache.org/flink/flink-docs-master/docs/deployment/adaptive_batch/) instead.
-- **Flink version**: the autoscaler works with all [supported Flink versions]({{< ref "docs/deployment/compatibility#supported-flink-versions" >}}), for application-mode `FlinkDeployment` and `FlinkSessionJob` resources. In-place rescaling additionally requires the adaptive scheduler (`jobmanager.scheduler: adaptive`).
+- **Flink version**: the autoscaler works with all [supported Flink versions]({{< ref "docs/deployment/compatibility#supported-flink-versions" >}}), for application-mode `FlinkDeployment` and `FlinkSessionJob` resources. `FlinkMiniCluster` resources are not supported, and enabling the autoscaler on one is rejected. In-place rescaling additionally requires the adaptive scheduler (`jobmanager.scheduler: adaptive`).
 - **Sources**: scaling sources requires the [FLIP-27 Source API](https://cwiki.apache.org/confluence/display/FLINK/FLIP-27%3A+Refactor+Source+Interface), which exposes the busy-time metric. Reserving catch-up capacity additionally requires the [standardized connector metrics](https://cwiki.apache.org/confluence/display/FLINK/FLIP-33%3A+Standardize+Connector+Metrics) for backlog information. Most common connectors provide both, with Kafka sources being the most complete.
 
 ## Enabling the Autoscaler

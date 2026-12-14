@@ -34,6 +34,7 @@ The user-facing API of the Flink Kubernetes Operator is a small set of Kubernete
 | `FlinkSessionJob`          | `sessionjob` | Runs a single job on an existing Session cluster.                                             |
 | `FlinkStateSnapshot`       | `flinksnp`   | Represents a savepoint or checkpoint taken against a job. Experimental.                       |
 | `FlinkBlueGreenDeployment` | `flinkbgdep` | Performs a zero-downtime, blue/green rollout over two child `FlinkDeployment`s. Experimental. |
+| `FlinkMiniCluster`         | `flinkmc`    | Runs a single job in a single pod, with the JobManager and TaskManager in one process. Experimental. |
 
 The short names are usable with kubectl, for example `kubectl get flinkdep`.
 
@@ -43,7 +44,7 @@ This page first maps how the resources relate, then walks each one with the same
 
 ## Resource Relationships
 
-Each resource is a Kubernetes Custom Resource with the usual `metadata`, `spec` (the authored desired state), and `status` (the observed state the operator writes back). The four kinds fall into three concerns:
+Each resource is a Kubernetes Custom Resource with the usual `metadata`, `spec` (the authored desired state), and `status` (the observed state the operator writes back). The five kinds fall into four concerns:
 
 <!-- The exported SVG embeds its own editable draw.io source: open it directly in draw.io to modify the figure. -->
 {{< img src="/img/custom-resource/cr-relationships.svg" alt="How the custom resources relate" >}}
@@ -51,8 +52,9 @@ Each resource is a Kubernetes Custom Resource with the usual `metadata`, `spec` 
 - **Cluster and Job Management**: a `FlinkDeployment` provides the cluster, either running its own application job or serving as a session cluster that many `FlinkSessionJob`s submit their jobs to.
 - **Snapshot Management**: a `FlinkStateSnapshot` captures one savepoint or checkpoint of a job of either kind.
 - **Blue/Green Deployments**: a `FlinkBlueGreenDeployment` owns two child `FlinkDeployment`s and shifts the active role between them for zero-downtime rollouts.
+- **MiniCluster Deployments**: a `FlinkMiniCluster` runs a Flink job in a single pod.
 
-`FlinkDeployment` and `FlinkSessionJob` share the same job spec and status structure, which is why job-level behavior applies to both. Deletion is ordered and cascading: a session cluster will not delete while jobs still run on it, and a blue/green parent takes its children with it. The exact deletion rules are covered under [Job Management → Deleting]({{< ref "docs/managing/job-management#deleting" >}}), and what the operator materializes and cleans up in the cluster under [State]({{< ref "docs/operations/state" >}}).
+`FlinkDeployment`, `FlinkSessionJob` and `FlinkMiniCluster` share the same job spec and status structure, which is why job-level behavior applies to all three. Deletion is ordered and cascading: a session cluster will not delete while jobs still run on it, and a blue/green parent takes its children with it. The exact deletion rules are covered under [Job Management → Deleting]({{< ref "docs/managing/job-management#deleting" >}}), and what the operator materializes and cleans up in the cluster under [State]({{< ref "docs/operations/state" >}}).
 
 ## FlinkDeployment
 
@@ -124,7 +126,7 @@ Its `spec.job.jarURI` may point to a remote filesystem, unlike a `FlinkDeploymen
 `FlinkStateSnapshot` is an experimental resource, enabled by default through `kubernetes.operator.snapshot.resource.enabled`.
 {{< /hint >}}
 
-`FlinkStateSnapshot` represents one savepoint or checkpoint operation against a target `FlinkDeployment` or `FlinkSessionJob`. The operator creates these for periodic and upgrade snapshots, and creating one manually triggers a savepoint or checkpoint. It supersedes the deprecated `savepointInfo` and `checkpointInfo` status fields.
+`FlinkStateSnapshot` represents one savepoint or checkpoint operation against a target `FlinkDeployment`, `FlinkSessionJob`, or `FlinkMiniCluster`. The operator creates these for periodic and upgrade snapshots, and creating one manually triggers a savepoint or checkpoint. It supersedes the deprecated `savepointInfo` and `checkpointInfo` status fields.
 
 A minimal example of the `FlinkStateSnapshot` kind, short name `flinksnp`:
 
@@ -187,6 +189,37 @@ spec:
 The embedded `template.spec` is a full `FlinkDeploymentSpec`, so anything valid for a `FlinkDeployment` is valid there.
 
 Alongside `spec.template`, `spec.configuration` tunes the rollout (for example `kubernetes.operator.bluegreen.deployment-deletion.delay`), and `status.blueGreenState` reports the transition (`ACTIVE_BLUE`, `TRANSITIONING_TO_GREEN`, and so on). The deployment states, spec change handling, and configuration are documented under [Blue/Green Deployments]({{< ref "docs/managing/bluegreen-deployments" >}}), the controller internals under [Blue/Green Controller]({{< ref "docs/internals/controllers#blue-green-controller" >}}), and every field in the [Reference]({{< ref "docs/custom-resource/reference" >}}).
+
+## FlinkMiniCluster
+
+`FlinkMiniCluster` runs a single Flink job in a single pod, with the JobManager and the TaskManager combined in one process. 
+It reuses spec fields from `FlinkDeployment`, except with a single `resources` block and a single `podTemplate` in place of the `jobManager` and `taskManager` blocks, and has no `mode`. 
+`spec.job` is required, and an image with Flink 2.4 or later is needed.
+
+A minimal example of the `FlinkMiniCluster` kind, short name `flinkmc`:
+
+```yaml
+apiVersion: flink.apache.org/v1beta1
+kind: FlinkMiniCluster
+metadata:
+  name: basic-minicluster
+spec:
+  image: flink:2.4
+  flinkVersion: v2_4
+  serviceAccount: flink
+  resources:
+    requests:
+      memory: "512Mi"
+      cpu: "0.5"
+  job:
+    jarURI: local:///opt/flink/examples/streaming/StateMachineExample.jar
+    parallelism: 1
+    upgradeMode: stateless
+```
+
+The status has the same shape as a `FlinkDeployment`'s, with `podDeploymentStatus` in place of `jobManagerDeploymentStatus`, and no `taskManager` field. 
+
+When to use a MiniCluster, worked examples, and how to move a job between a MiniCluster and a `FlinkDeployment` are described under [MiniCluster Deployments]({{< ref "docs/managing/minicluster" >}}), sizing is described under [MiniCluster Resources]({{< ref "docs/managing/minicluster-resources" >}}), and every field is documented in the [Reference]({{< ref "docs/custom-resource/reference" >}}).
 
 ## Spec Diffing
 
