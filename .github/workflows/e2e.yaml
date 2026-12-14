@@ -65,7 +65,20 @@ jobs:
           kubectl get pods -A
           kubectl apply -f e2e-tests/cert-manager.yaml
           kubectl -n cert-manager wait --all=true --for=condition=Available --timeout=300s deploy
+      - name: Restore shared Java 17 okhttp operator image
+        id: operator-image
+        if: ${{ inputs.java-version == '17' && inputs.http-client == 'okhttp' }}
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/operator-image.tar
+          key: operator-image-v1-${{ runner.os }}-${{ runner.arch }}-${{ github.sha }}-17-okhttp
+      - name: Load shared operator image into minikube
+        if: steps.operator-image.outputs.cache-hit == 'true'
+        run: |
+          eval "$(minikube -p minikube docker-env)"
+          docker load -i "$RUNNER_TEMP/operator-image.tar"
       - name: Build image
+        if: steps.operator-image.outputs.cache-hit != 'true'
         run: |
           export SHELL=/bin/bash
           export DOCKER_BUILDKIT=1
@@ -73,7 +86,9 @@ jobs:
           JAVA_VERSION=${{ inputs.java-version }}
           HTTP_CLIENT=${{ inputs.http-client }}
           docker build --progress=plain --no-cache -f ./Dockerfile -t flink-kubernetes-operator:ci-latest --progress plain --build-arg JAVA_VERSION="${JAVA_VERSION:-11}" --build-arg HTTP_CLIENT="${HTTP_CLIENT:-okhttp}" .
-          docker images
+          if [[ "$JAVA_VERSION" == 17 && "$HTTP_CLIENT" == okhttp ]]; then
+            docker save -o "$RUNNER_TEMP/operator-image.tar" flink-kubernetes-operator:ci-latest
+          fi
       - name: Create ${{ inputs.namespace }} == ${{ inputs.create-namespace }}
         id: namespace-creator
         if: ${{ inputs.create-namespace }}
