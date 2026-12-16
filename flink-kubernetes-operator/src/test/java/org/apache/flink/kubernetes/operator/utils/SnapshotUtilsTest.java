@@ -32,6 +32,7 @@ import org.apache.flink.kubernetes.operator.api.status.SnapshotTriggerType;
 import org.apache.flink.kubernetes.operator.config.FlinkConfigManager;
 import org.apache.flink.kubernetes.operator.reconciler.SnapshotType;
 import org.apache.flink.kubernetes.operator.reconciler.deployment.AbstractJobReconciler;
+import org.apache.flink.runtime.state.memory.NonPersistentMetadataCheckpointStorageLocation;
 
 import org.apache.logging.log4j.core.util.CronExpression;
 import org.junit.jupiter.api.Test;
@@ -357,6 +358,14 @@ public class SnapshotUtilsTest {
         status.getJobStatus()
                 .setUpgradeSavepointPath(AbstractJobReconciler.LAST_STATE_DUMMY_SP_PATH);
         assertFalse(SnapshotUtils.lastSavepointKnown(status));
+        assertTrue(SnapshotUtils.unknownSavepointCause(status).contains("restore error"));
+
+        status.getJobStatus()
+                .setUpgradeSavepointPath(
+                        NonPersistentMetadataCheckpointStorageLocation.EXTERNAL_POINTER);
+        assertFalse(SnapshotUtils.lastSavepointKnown(status));
+        assertTrue(
+                SnapshotUtils.unknownSavepointCause(status).contains("not externally addressable"));
     }
 
     private static void resetTrigger(FlinkDeployment deployment, SnapshotType snapshotType) {

@@ -100,7 +100,6 @@ import org.apache.flink.runtime.rest.messages.taskmanager.TaskManagersInfo;
 import org.apache.flink.runtime.rest.util.RestClientException;
 import org.apache.flink.runtime.rest.util.RestConstants;
 import org.apache.flink.runtime.scheduler.stopwithsavepoint.StopWithSavepointStoppingException;
-import org.apache.flink.runtime.state.memory.NonPersistentMetadataCheckpointStorageLocation;
 import org.apache.flink.runtime.webmonitor.handlers.JarDeleteHeaders;
 import org.apache.flink.runtime.webmonitor.handlers.JarDeleteMessageParameters;
 import org.apache.flink.runtime.webmonitor.handlers.JarRunHeaders;
@@ -165,7 +164,6 @@ import java.util.stream.Collectors;
 
 import static org.apache.flink.kubernetes.operator.api.status.CommonStatus.MSG_HA_METADATA_NOT_AVAILABLE;
 import static org.apache.flink.kubernetes.operator.api.status.CommonStatus.MSG_JOB_FINISHED_OR_CONFIGMAPS_DELETED;
-import static org.apache.flink.kubernetes.operator.api.status.CommonStatus.MSG_MANUAL_RESTORE_REQUIRED;
 import static org.apache.flink.kubernetes.operator.config.FlinkConfigBuilder.FLINK_VERSION;
 import static org.apache.flink.kubernetes.operator.config.KubernetesOperatorConfigOptions.K8S_OP_CONF_PREFIX;
 import static org.apache.flink.util.ExceptionUtils.findThrowable;
@@ -624,15 +622,6 @@ public abstract class AbstractFlinkService implements FlinkService {
             throw new ReconciliationException("Could not observe latest savepoint information", e);
         }
 
-        if (latestCheckpointOpt.isPresent()
-                && latestCheckpointOpt
-                        .get()
-                        .getExternalPointer()
-                        .equals(NonPersistentMetadataCheckpointStorageLocation.EXTERNAL_POINTER)) {
-            throw new UpgradeFailureException(
-                    "Latest checkpoint not externally addressable, " + MSG_MANUAL_RESTORE_REQUIRED,
-                    "CheckpointNotFound");
-        }
         return latestCheckpointOpt.map(
                 pointer ->
                         Savepoint.of(

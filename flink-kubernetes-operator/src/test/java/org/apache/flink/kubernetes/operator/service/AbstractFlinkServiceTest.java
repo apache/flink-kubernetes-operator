@@ -92,6 +92,7 @@ import org.apache.flink.runtime.rest.messages.taskmanager.TaskManagersInfo;
 import org.apache.flink.runtime.rest.util.RestClientException;
 import org.apache.flink.runtime.rest.util.RestMapperUtils;
 import org.apache.flink.runtime.scheduler.stopwithsavepoint.StopWithSavepointStoppingException;
+import org.apache.flink.runtime.state.memory.NonPersistentMetadataCheckpointStorageLocation;
 import org.apache.flink.runtime.taskexecutor.TaskExecutorMemoryConfiguration;
 import org.apache.flink.runtime.webmonitor.handlers.JarDeleteHeaders;
 import org.apache.flink.runtime.webmonitor.handlers.JarRunRequestBody;
@@ -1058,12 +1059,11 @@ public class AbstractFlinkServiceTest {
                 0,
                 objectMapper.readValue(
                         responseWithoutHistoryInternal, CheckpointHistoryWrapper.class));
-        try {
-            flinkService.getLastCheckpoint(new JobID(), new Configuration());
-            fail();
-        } catch (UpgradeFailureException dpe) {
-
-        }
+        // An in-memory checkpoint is reported with its pointer, the caller decides what it means
+        checkpointOpt = flinkService.getLastCheckpoint(new JobID(), new Configuration());
+        assertEquals(
+                NonPersistentMetadataCheckpointStorageLocation.EXTERNAL_POINTER,
+                checkpointOpt.get().getLocation());
     }
 
     @Test

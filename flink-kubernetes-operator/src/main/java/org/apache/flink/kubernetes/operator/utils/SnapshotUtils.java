@@ -50,6 +50,7 @@ import java.util.Optional;
 import static org.apache.flink.kubernetes.operator.config.FlinkConfigBuilder.FLINK_VERSION;
 import static org.apache.flink.kubernetes.operator.reconciler.SnapshotType.CHECKPOINT;
 import static org.apache.flink.kubernetes.operator.reconciler.SnapshotType.SAVEPOINT;
+import static org.apache.flink.runtime.state.memory.NonPersistentMetadataCheckpointStorageLocation.EXTERNAL_POINTER;
 
 /** Savepoint utilities. */
 public class SnapshotUtils {
@@ -361,24 +362,42 @@ public class SnapshotUtils {
 
     /**
      * Check if the last snapshot information is known. True if the snapshot location is known
-     * explicitly (not implicitly through a last-state upgrade) or if the savepoint is known to be
-     * empty.
+     * explicitly (not implicitly through a last-state upgrade, and not a checkpoint kept in
+     * JobManager memory) or if the savepoint is known to be empty.
      *
      * @param status Flink resource status
      * @return True if last savepoint is known
      */
     public static boolean lastSavepointKnown(CommonStatus<?> status) {
-        var location =
-                ObjectUtils.firstNonNull(
-                        status.getJobStatus().getUpgradeSavepointPath(),
-                        Optional.ofNullable(
-                                        status.getJobStatus().getSavepointInfo().getLastSavepoint())
-                                .map(Savepoint::getLocation)
-                                .orElse(null));
-
+        var location = lastSnapshotLocation(status);
         if (location == null) {
             return true;
         }
-        return !location.equals(AbstractJobReconciler.LAST_STATE_DUMMY_SP_PATH);
+
+        return !location.equals(AbstractJobReconciler.LAST_STATE_DUMMY_SP_PATH)
+                && !location.equals(EXTERNAL_POINTER);
+    }
+
+    /**
+     * Explains why {@link #lastSavepointKnown(CommonStatus)} returned false, for the error of a
+     * refused upgrade or restore.
+     *
+     * @param status Flink resource status
+     * @return The cause, phrased to follow "unknown, "
+     */
+    public static String unknownSavepointCause(CommonStatus<?> status) {
+        var location = lastSnapshotLocation(status);
+
+        return EXTERNAL_POINTER.equals(location)
+                ? "because the latest checkpoint is not externally addressable"
+                : "possibly due to an unrecoverable restore error";
+    }
+
+    private static String lastSnapshotLocation(CommonStatus<?> status) {
+        return ObjectUtils.firstNonNull(
+                status.getJobStatus().getUpgradeSavepointPath(),
+                Optional.ofNullable(status.getJobStatus().getSavepointInfo().getLastSavepoint())
+                        .map(Savepoint::getLocation)
+                        .orElse(null));
     }
 }

@@ -33,7 +33,6 @@ import org.apache.flink.kubernetes.operator.api.status.ReconciliationState;
 import org.apache.flink.kubernetes.operator.config.FlinkConfigManager;
 import org.apache.flink.kubernetes.operator.config.KubernetesOperatorConfigOptions;
 import org.apache.flink.kubernetes.operator.observer.JobStatusObserver;
-import org.apache.flink.kubernetes.operator.reconciler.deployment.AbstractJobReconciler;
 import org.apache.flink.kubernetes.operator.service.CheckpointHistoryWrapper;
 import org.apache.flink.kubernetes.operator.utils.EventRecorder;
 import org.apache.flink.runtime.client.JobStatusMessage;
@@ -61,6 +60,7 @@ import static org.apache.flink.api.common.JobStatus.FINISHED;
 import static org.apache.flink.api.common.JobStatus.RECONCILING;
 import static org.apache.flink.api.common.JobStatus.RUNNING;
 import static org.apache.flink.kubernetes.operator.TestUtils.MAX_RECONCILE_TIMES;
+import static org.apache.flink.kubernetes.operator.api.status.CommonStatus.MSG_MANUAL_RESTORE_REQUIRED;
 import static org.apache.flink.kubernetes.operator.config.KubernetesOperatorConfigOptions.SNAPSHOT_RESOURCE_ENABLED;
 import static org.apache.flink.kubernetes.operator.utils.EventRecorder.Reason.ValidationError;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -1073,7 +1073,7 @@ class FlinkSessionJobControllerTest {
         // The observer no longer fails, it marks the latest state unknown
         assertNull(sessionJob.getStatus().getError());
         assertEquals(
-                AbstractJobReconciler.LAST_STATE_DUMMY_SP_PATH,
+                NonPersistentMetadataCheckpointStorageLocation.EXTERNAL_POINTER,
                 sessionJob.getStatus().getJobStatus().getUpgradeSavepointPath());
 
         // Verify warning event was emitted with the specific reason
@@ -1084,6 +1084,8 @@ class FlinkSessionJobControllerTest {
         assertTrue(errorEvent.isPresent());
         assertEquals("CheckpointNotFound", errorEvent.get().getReason());
         assertTrue(errorEvent.get().getMessage().contains("not externally addressable"));
+        // Nothing needs restoring unless the job is restored stateful later
+        assertFalse(errorEvent.get().getMessage().contains(MSG_MANUAL_RESTORE_REQUIRED));
     }
 
     private static void assertSuspendCompleted(

@@ -27,6 +27,7 @@ import org.apache.flink.kubernetes.operator.TestingFlinkService;
 import org.apache.flink.kubernetes.operator.api.FlinkDeployment;
 import org.apache.flink.kubernetes.operator.api.spec.JobState;
 import org.apache.flink.kubernetes.operator.api.spec.UpgradeMode;
+import org.apache.flink.kubernetes.operator.api.status.JobManagerDeploymentStatus;
 import org.apache.flink.kubernetes.operator.api.status.ReconciliationState;
 import org.apache.flink.kubernetes.operator.config.FlinkConfigManager;
 import org.apache.flink.kubernetes.operator.service.CheckpointHistoryWrapper;
@@ -45,7 +46,9 @@ import java.util.List;
 import java.util.Optional;
 import java.util.stream.Collectors;
 
+import static org.apache.flink.configuration.StateRecoveryOptions.SAVEPOINT_PATH;
 import static org.apache.flink.kubernetes.operator.api.status.CommonStatus.MSG_MANUAL_RESTORE_REQUIRED;
+import static org.apache.flink.kubernetes.operator.config.KubernetesOperatorConfigOptions.OPERATOR_JOB_RESTART_FAILED;
 import static org.assertj.core.api.Assertions.assertThat;
 
 @EnableKubernetesMockClient(crud = true)
@@ -139,6 +142,97 @@ public class NonPersistentCheckpointReconcileTest {
                                 .collect(Collectors.toList()))
                 .isZero();
         assertThat(app.getStatus().getError()).contains(MSG_MANUAL_RESTORE_REQUIRED);
+    }
+
+    /**
+     * A stateless suspend discards the state, so a later resume with a stateful spec inherits the
+     * stateless restore, even though the latest checkpoint before the suspend was unknown.
+     */
+    @Test
+    public void statelessSuspendedJobResumesWithoutState() throws Exception {
+        var app = TestUtils.buildApplicationCluster();
+        app.getSpec().getJob().setUpgradeMode(UpgradeMode.STATELESS);
+        deployAndRun(app);
+
+        endJob(JobStatus.FINISHED);
+        testController.reconcile(app, context);
+        app.getSpec().getJob().setState(JobState.SUSPENDED);
+        reconcileTimes(app, 3);
+        assertThat(lastReconciledState(app)).isEqualTo(JobState.SUSPENDED);
+
+        app.getSpec().getJob().setUpgradeMode(UpgradeMode.SAVEPOINT);
+        app.getSpec().getJob().setState(JobState.RUNNING);
+        reconcileTimes(app, 3);
+
+        assertThat(flinkService.getRunningCount()).isEqualTo(1);
+        assertThat(flinkService.getSubmittedConf().get(SAVEPOINT_PATH)).isNull();
+        assertThat(app.getStatus().getError()).isNull();
+    }
+
+    /**
+     * Restarting a failed job whose latest state is unknown would be refused, so the operator must
+     * not delete its JobManager first: it stays for inspection until the regular TTL cleanup.
+     */
+    @Test
+    public void failedJobWithUnknownStateIsNotRestarted() throws Exception {
+        enableFailedJobRestart();
+        var app = TestUtils.buildApplicationCluster();
+        app.getSpec().getJob().setUpgradeMode(UpgradeMode.SAVEPOINT);
+        deployAndRun(app);
+
+        endJob(JobStatus.FAILED);
+        reconcileTimes(app, 3);
+
+        assertThat(app.getStatus().getJobManagerDeploymentStatus())
+                .isEqualTo(JobManagerDeploymentStatus.READY);
+        assertThat(flinkService.listJobs())
+                .singleElement()
+                .satisfies(job -> assertThat(job.f1.getJobState()).isEqualTo(JobStatus.FAILED));
+        assertThat(app.getStatus().getError()).contains(MSG_MANUAL_RESTORE_REQUIRED);
+    }
+
+    /**
+     * A job last deployed from a savepoint is restarted from its latest state even after its spec
+     * was switched to stateless, so its JobManager must be kept as well when that state is unknown.
+     */
+    @Test
+    public void failedJobLastDeployedFromSavepointIsNotTornDown() throws Exception {
+        enableFailedJobRestart();
+        var app = TestUtils.buildApplicationCluster();
+        app.getSpec().getJob().setInitialSavepointPath("savepoint_initial");
+        deployAndRun(app);
+        app.getSpec().getJob().setUpgradeMode(UpgradeMode.STATELESS);
+
+        endJob(JobStatus.FAILED);
+        reconcileTimes(app, 3);
+
+        assertThat(app.getStatus().getJobManagerDeploymentStatus())
+                .isEqualTo(JobManagerDeploymentStatus.READY);
+        assertThat(app.getStatus().getError()).contains(MSG_MANUAL_RESTORE_REQUIRED);
+    }
+
+    /** A failed BATCH job has no state to carry over, so it is restarted stateless. */
+    @Test
+    public void failedBatchJobWithSavepointModeIsRestarted() throws Exception {
+        enableFailedJobRestart();
+        var app = TestUtils.buildApplicationCluster();
+        app.getSpec().getJob().setUpgradeMode(UpgradeMode.SAVEPOINT);
+        app.getSpec().getFlinkConfiguration().put(ExecutionOptions.RUNTIME_MODE.key(), "BATCH");
+        deployAndRun(app);
+
+        endJob(JobStatus.FAILED);
+        testController.reconcile(app, context);
+
+        assertThat(flinkService.getRunningCount()).isEqualTo(1);
+        assertThat(flinkService.getSubmittedConf().get(SAVEPOINT_PATH)).isNull();
+        assertThat(app.getStatus().getError()).isNull();
+    }
+
+    private void enableFailedJobRestart() {
+        var conf = new Configuration();
+        conf.set(OPERATOR_JOB_RESTART_FAILED, true);
+        testController =
+                new TestingFlinkDeploymentController(new FlinkConfigManager(conf), flinkService);
     }
 
     private void deployAndRun(FlinkDeployment app) throws Exception {
