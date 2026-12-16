@@ -226,6 +226,14 @@ public class BlueGreenDeploymentService {
 
         // Avoid requiring an HTTPRoute informer (and the Gateway API CRDs) on every cluster.
         if (context.getBgDeployment().getSpec().getHttpRoute() != null) {
+            // A replayed promotion can make the target active before its job recovers.
+            if (context.getDeploymentStatus().getJobStatus().getState() == JobStatus.RECONCILING) {
+                final var active = context.getDeploymentByType(currentBlueGreenDeploymentType);
+                if (active != null && !isChildSuspended(active) && isFlinkDeploymentReady(active)) {
+                    return patchStatusUpdateControl(context, null, JobStatus.RUNNING, null)
+                            .rescheduleAfter(getReconciliationReschedInterval(context));
+                }
+            }
             return UpdateControl.<FlinkBlueGreenDeployment>noUpdate()
                     .rescheduleAfter(getReconciliationReschedInterval(context));
         }
@@ -531,7 +539,10 @@ public class BlueGreenDeploymentService {
             // Source deletion can succeed before the parent status write. Rollback is no longer
             // possible, even if the promoted child has since lost readiness.
             BlueGreenHttpRoute.reconcile(context, transition.nextDeployment);
-            return finalizeBlueGreenDeployment(context, transition.nextState);
+            return finalizeBlueGreenDeployment(
+                    context,
+                    transition.nextState,
+                    ready ? JobStatus.RUNNING : JobStatus.RECONCILING);
         }
 
         if (transition.currentDeployment == null
@@ -837,6 +848,13 @@ public class BlueGreenDeploymentService {
      */
     public UpdateControl<FlinkBlueGreenDeployment> finalizeBlueGreenDeployment(
             BlueGreenContext context, FlinkBlueGreenDeploymentState nextState) {
+        return finalizeBlueGreenDeployment(context, nextState, JobStatus.RUNNING);
+    }
+
+    private UpdateControl<FlinkBlueGreenDeployment> finalizeBlueGreenDeployment(
+            BlueGreenContext context,
+            FlinkBlueGreenDeploymentState nextState,
+            JobStatus jobStatus) {
 
         LOG.info("Finalizing deployment '{}' to {} state", context.getDeploymentName(), nextState);
 
@@ -846,8 +864,7 @@ public class BlueGreenDeploymentService {
 
         // Finalize status and reschedule immediately so any pending spec changes
         // (e.g., suspend requested during transition) are picked up on next reconcile
-        return patchStatusUpdateControl(context, nextState, JobStatus.RUNNING, null)
-                .rescheduleAfter(0);
+        return patchStatusUpdateControl(context, nextState, jobStatus, null).rescheduleAfter(0);
     }
 
     /**
