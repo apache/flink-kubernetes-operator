@@ -50,7 +50,10 @@ import org.junit.jupiter.api.BeforeEach;
 
 import javax.annotation.Nonnull;
 
+import java.time.Clock;
 import java.time.Instant;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -336,6 +339,45 @@ public abstract class FlinkBlueGreenDeploymentControllerTestBase {
             TestingFlinkBlueGreenDeploymentController.BlueGreenReconciliationResult rs) {
         assertEquals(JobStatus.FAILING, rs.reconciledStatus.getJobStatus().getState());
         assertNotNull(rs.reconciledStatus.getError());
+    }
+
+    /**
+     * A mutable {@link Clock} the gate tests drive explicitly. Every read ticks it forward by a
+     * millisecond, the way a wall clock never reads the same instant twice, and the window and
+     * deadline crossings are driven by {@link #advance} instead of sleeping against real time.
+     */
+    protected static final class SteppingClock extends Clock {
+        private long millis = System.currentTimeMillis();
+
+        @Override
+        public ZoneId getZone() {
+            return ZoneOffset.UTC;
+        }
+
+        @Override
+        public Clock withZone(ZoneId zone) {
+            return this;
+        }
+
+        @Override
+        public Instant instant() {
+            millis += 1;
+            return Instant.ofEpochMilli(millis);
+        }
+
+        void advance(long millisToAdd) {
+            millis += millisToAdd;
+        }
+    }
+
+    protected SteppingClock useSteppingClock() {
+        var clock = new SteppingClock();
+        testController
+                .flinkBlueGreenDeploymentController
+                .getHandlerRegistry()
+                .getDeploymentService()
+                .setClock(clock);
+        return clock;
     }
 
     protected static void verifyOwnerReferences(
