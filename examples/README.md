@@ -151,6 +151,18 @@ It is possible to generate path based routing. To try out this run the following
 kubectl apply -f advanced-ingress.yaml
 ```
 
+#### Blue/green deployment with an HTTPRoute
+
+With the Gateway API v1 CRDs installed and the Helm value `rbac.httpRouteRule.create=true`,
+edit [bluegreen-httproute.yaml](bluegreen-httproute.yaml) to match your existing Gateway,
+its GatewayClass controller name, listener and hostname. The listener must allow routes
+from the deployment namespace. Apply the example and inspect the route's parent conditions.
+
+```bash
+kubectl apply -f bluegreen-httproute.yaml
+kubectl describe httproute bluegreen-httproute
+```
+
 #### Horizontal Pod Autoscaler
 
 It is possible to provide the Horizontal Pod Autoscaler configuration through the yaml files.

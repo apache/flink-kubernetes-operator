@@ -32,6 +32,7 @@ import org.apache.flink.kubernetes.operator.config.KubernetesOperatorConfigOptio
 import org.apache.flink.kubernetes.operator.controller.FlinkBlueGreenDeployments;
 import org.apache.flink.kubernetes.operator.controller.FlinkResourceContext;
 import org.apache.flink.kubernetes.operator.utils.IngressUtils;
+import org.apache.flink.kubernetes.operator.utils.StatusRecorder;
 import org.apache.flink.kubernetes.operator.utils.bluegreen.BlueGreenUtils;
 import org.apache.flink.util.Preconditions;
 
@@ -39,6 +40,7 @@ import io.fabric8.kubernetes.api.model.ObjectMeta;
 import io.javaoperatorsdk.operator.api.reconciler.UpdateControl;
 import lombok.AllArgsConstructor;
 import lombok.Getter;
+import lombok.RequiredArgsConstructor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -64,10 +66,14 @@ import static org.apache.flink.kubernetes.operator.utils.bluegreen.BlueGreenUtil
 import static org.apache.flink.kubernetes.operator.utils.bluegreen.BlueGreenUtils.triggerSavepoint;
 
 /** Consolidated service for all Blue/Green deployment operations. */
+@RequiredArgsConstructor
 public class BlueGreenDeploymentService {
 
     private static final Logger LOG = LoggerFactory.getLogger(BlueGreenDeploymentService.class);
     private static final long RETRY_DELAY_MS = 500;
+
+    private final StatusRecorder<FlinkBlueGreenDeployment, FlinkBlueGreenDeploymentStatus>
+            statusRecorder;
 
     // ==================== Deployment Initiation Methods ====================
 
@@ -218,6 +224,11 @@ public class BlueGreenDeploymentService {
             }
         }
 
+        // Avoid requiring an HTTPRoute informer (and the Gateway API CRDs) on every cluster.
+        if (context.getBgDeployment().getSpec().getHttpRoute() != null) {
+            return UpdateControl.<FlinkBlueGreenDeployment>noUpdate()
+                    .rescheduleAfter(getReconciliationReschedInterval(context));
+        }
         return UpdateControl.noUpdate();
     }
 
@@ -478,6 +489,16 @@ public class BlueGreenDeploymentService {
         TransitionState transitionState =
                 determineTransitionState(context, currentBlueGreenDeploymentType);
 
+        final boolean ready =
+                !isChildSuspended(transitionState.nextDeployment)
+                        && isFlinkDeploymentReady(transitionState.nextDeployment);
+        if (context.getBgDeployment().getSpec().getHttpRoute() != null) {
+            final var waitForRoute = reconcileTransitionRoute(context, transitionState, ready);
+            if (waitForRoute != null) {
+                return waitForRoute;
+            }
+        }
+
         if (isChildSuspended(transitionState.nextDeployment)) {
             if (transitionState.nextDeployment.getStatus().getLifecycleState()
                     == ResourceLifecycleState.SUSPENDED) {
@@ -488,7 +509,7 @@ public class BlueGreenDeploymentService {
             }
         }
 
-        if (isFlinkDeploymentReady(transitionState.nextDeployment)) {
+        if (ready) {
             return shouldWeDelete(
                     context,
                     transitionState.currentDeployment,
@@ -498,6 +519,76 @@ public class BlueGreenDeploymentService {
             return shouldWeAbort(
                     context, transitionState.nextDeployment, transitionState.nextState);
         }
+    }
+
+    @Nullable
+    private UpdateControl<FlinkBlueGreenDeployment> reconcileTransitionRoute(
+            BlueGreenContext context, TransitionState transition, boolean ready) {
+        if (transition.currentDeployment == null
+                || isChildSuspended(transition.currentDeployment)) {
+            // In-place patches can have a suspended sibling retained after an earlier abort.
+            // That sibling has no serving backend to fall back to.
+            if (ready) {
+                BlueGreenHttpRoute.reconcile(context, transition.nextDeployment);
+                if (transition.currentDeployment != null) {
+                    return finalizeBlueGreenDeployment(context, transition.nextState);
+                }
+            }
+            return null;
+        }
+
+        final var status = context.getDeploymentStatus();
+        if (ready && !Boolean.TRUE.equals(status.getHttpRouteDrainPending())) {
+            // A crash after the route write must not let rollback skip the drain delay.
+            status.setHttpRouteDrainPending(true);
+            status.setHttpRouteReadyRevision(null);
+            status.setDeploymentReadyTimestamp(millisToInstantStr(0));
+            statusRecorder.patchAndCacheStatus(
+                    context.getBgDeployment(), context.getJosdkContext().getClient());
+        }
+
+        final var revision =
+                BlueGreenHttpRoute.reconcile(
+                        context, ready ? transition.nextDeployment : transition.currentDeployment);
+        if (revision == null) {
+            status.setDeploymentReadyTimestamp(millisToInstantStr(0));
+            status.setHttpRouteReadyRevision(null);
+            return UpdateControl.<FlinkBlueGreenDeployment>noUpdate()
+                    .rescheduleAfter(getReconciliationReschedInterval(context));
+        }
+
+        if (isChildSuspended(transition.nextDeployment)) {
+            // A prior abort may have suspended the candidate before its parent status was saved.
+            // A genuine in-place suspend has no running opposite child.
+            return finishAbort(
+                    context,
+                    transition.nextState,
+                    transition.nextDeployment.getMetadata().getName());
+        }
+
+        if (!Boolean.TRUE.equals(status.getHttpRouteDrainPending())) {
+            // The candidate never received traffic.
+            return null;
+        }
+        if (!revision.equals(status.getHttpRouteReadyRevision())) {
+            status.setHttpRouteReadyRevision(revision);
+            // Promotion starts its delay in shouldWeDelete. On rollback, drain the failed
+            // candidate from the time the restored route is acknowledged.
+            status.setDeploymentReadyTimestamp(
+                    ready ? millisToInstantStr(0) : Instant.now().toString());
+        }
+        if (!ready) {
+            final long remaining =
+                    instantStrToMillis(status.getDeploymentReadyTimestamp())
+                            + BlueGreenUtils.getDeploymentDeletionDelay(context)
+                            - System.currentTimeMillis();
+            if (remaining > 0) {
+                return UpdateControl.<FlinkBlueGreenDeployment>noUpdate()
+                        .rescheduleAfter(
+                                Math.min(remaining, getReconciliationReschedInterval(context)));
+            }
+        }
+        return null;
     }
 
     private UpdateControl<FlinkBlueGreenDeployment> finalizeSuspendedDeployment(
@@ -684,7 +775,13 @@ public class BlueGreenDeploymentService {
             String deploymentName) {
 
         suspendFlinkDeployment(context, nextDeployment);
+        return finishAbort(context, nextState, deploymentName);
+    }
 
+    private UpdateControl<FlinkBlueGreenDeployment> finishAbort(
+            BlueGreenContext context,
+            FlinkBlueGreenDeploymentState nextState,
+            String deploymentName) {
         FlinkBlueGreenDeploymentState previousState =
                 getPreviousState(nextState, context.getDeployments());
         context.getDeploymentStatus().setBlueGreenState(previousState);
@@ -745,17 +842,22 @@ public class BlueGreenDeploymentService {
     }
 
     /**
-     * Reconciles ingress for the active deployment in ACTIVE states. This handles ingress spec
-     * changes that occur while the deployment is stable (not transitioning).
+     * Reconciles routing changes while the deployment is stable.
      *
      * @param context the Blue/Green context
      * @param activeDeploymentType which deployment (BLUE or GREEN) is currently active
      */
-    public void reconcileIngressForActiveDeployment(
+    public void reconcileRoutingForActiveDeployment(
             BlueGreenContext context, BlueGreenDeploymentType activeDeploymentType) {
         FlinkDeployment activeDeployment = context.getDeploymentByType(activeDeploymentType);
         if (activeDeployment == null) {
             return;
+        }
+
+        if (context.getBgDeployment().getSpec().getHttpRoute() != null) {
+            context.getDeploymentStatus()
+                    .setHttpRouteReadyRevision(
+                            BlueGreenHttpRoute.reconcile(context, activeDeployment));
         }
 
         var flinkResourceContext =
@@ -818,6 +920,8 @@ public class BlueGreenDeploymentService {
 
     private static void resetTransitionMarkers(FlinkBlueGreenDeploymentStatus status) {
         status.setDeploymentReadyTimestamp(millisToInstantStr(0));
+        status.setHttpRouteDrainPending(null);
+        status.setHttpRouteReadyRevision(null);
         status.setAbortTimestamp(millisToInstantStr(0));
         status.setSavepointTriggerId(null);
     }

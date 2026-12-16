@@ -39,11 +39,7 @@ public class BlueGreenStateHandlerRegistry {
 
     private final Map<FlinkBlueGreenDeploymentState, BlueGreenStateHandler> handlers;
 
-    public BlueGreenStateHandlerRegistry() {
-        // Create consolidated service
-        BlueGreenDeploymentService deploymentService = new BlueGreenDeploymentService();
-
-        // Create handlers
+    public BlueGreenStateHandlerRegistry(BlueGreenDeploymentService deploymentService) {
         this.handlers =
                 Map.of(
                         INITIALIZING_BLUE, new InitializingBlueStateHandler(deploymentService),

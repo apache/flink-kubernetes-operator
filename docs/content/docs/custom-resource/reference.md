@@ -94,6 +94,7 @@ This serves as a full reference for the FlinkDeployment, FlinkSessionJob, FlinkS
 | configuration | java.util.Map<java.lang.String,java.lang.String> |  |
 | ingress | org.apache.flink.kubernetes.operator.api.spec.IngressSpec |  |
 | template | org.apache.flink.kubernetes.operator.api.spec.FlinkDeploymentTemplateSpec |  |
+| httpRoute | org.apache.flink.kubernetes.operator.api.spec.HttpRouteSpec | Optional Gateway API HTTPRoute managed independently of ingress. |
 
 ### FlinkDeploymentSpec
 **Class**: org.apache.flink.kubernetes.operator.api.spec.FlinkDeploymentSpec
@@ -170,6 +171,19 @@ This serves as a full reference for the FlinkDeployment, FlinkSessionJob, FlinkS
 | v2_2 |  |
 | v2_3 |  |
 | v2_4 |  |
+
+### HttpRouteSpec
+**Class**: org.apache.flink.kubernetes.operator.api.spec.HttpRouteSpec
+
+**Description**: Gateway API routing for the active blue/green JobManager REST service.
+
+| Parameter | Type | Docs |
+| ----------| ---- | ---- |
+| gatewayName | @io.fabric8.generator.annotation.Pattern("^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$") java.lang.String | Name of the existing Gateway. |
+| controllerName | @io.fabric8.generator.annotation.Pattern("^[^/ ]+/[^ ]+$") java.lang.String | Controller name from the GatewayClass whose route conditions acknowledge traffic changes. |
+| gatewayNamespace | java.lang.String | Namespace of the Gateway. Defaults to the blue/green deployment namespace. |
+| sectionName | java.lang.String | Listener name on the Gateway. Defaults to all compatible listeners. |
+| hostnames | java.util.List<java.lang.String> | Hostnames matched by the route. Defaults to all hostnames allowed by the listener. |
 
 ### IngressSpec
 **Class**: org.apache.flink.kubernetes.operator.api.spec.IngressSpec
@@ -368,8 +382,11 @@ This serves as a full reference for the FlinkDeployment, FlinkSessionJob, FlinkS
 | lastReconciledSpec | java.lang.String | Last reconciled (serialized) deployment spec. |
 | lastReconciledTimestamp | java.lang.String | Timestamp of last reconciliation. |
 | abortTimestamp | java.lang.String | Computed from abortGracePeriodMs, timestamp after which the deployment should be aborted. |
-| deploymentReadyTimestamp | java.lang.String | Timestamp when the deployment became READY/STABLE. Used to determine when to delete it. |
+| deploymentReadyTimestamp | java.lang.String | Start of the retention period before deletion or HTTPRoute rollback suspension. |
 | savepointTriggerId | java.lang.String | Persisted triggerId to track transition with savepoint. Only used with UpgradeMode.SAVEPOINT |
+| httpRouteManaged | java.lang.Boolean | Tracks HTTPRoute management so opt-out can clean up without probing other deployments. |
+| httpRouteDrainPending | java.lang.Boolean | Whether a candidate may have received traffic and needs draining on rollback. |
+| httpRouteReadyRevision | java.lang.String | Route identity, generation and Gateway controller when acknowledged, otherwise absent. |
 | error | java.lang.String | Error information about the FlinkBlueGreenDeployment. |
 
 ### FlinkDeploymentReconciliationStatus

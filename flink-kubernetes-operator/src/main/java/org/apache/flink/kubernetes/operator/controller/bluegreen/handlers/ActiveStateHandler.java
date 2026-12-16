@@ -38,8 +38,7 @@ public class ActiveStateHandler extends AbstractBlueGreenStateHandler {
     public UpdateControl<FlinkBlueGreenDeployment> handle(BlueGreenContext context) {
         BlueGreenDeploymentType currentType = getCurrentDeploymentType();
 
-        // Reconcile ingress for the active deployment (handles spec changes)
-        deploymentService.reconcileIngressForActiveDeployment(context, currentType);
+        deploymentService.reconcileRoutingForActiveDeployment(context, currentType);
 
         return deploymentService.checkAndInitiateDeployment(context, currentType);
     }

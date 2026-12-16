@@ -50,7 +50,7 @@ public class FlinkBlueGreenDeploymentStatus {
     /** Computed from abortGracePeriodMs, timestamp after which the deployment should be aborted. */
     private String abortTimestamp;
 
-    /** Timestamp when the deployment became READY/STABLE. Used to determine when to delete it. */
+    /** Start of the retention period before deletion or HTTPRoute rollback suspension. */
     private String deploymentReadyTimestamp;
 
     /**
@@ -58,6 +58,38 @@ public class FlinkBlueGreenDeploymentStatus {
      */
     private String savepointTriggerId;
 
+    /** Tracks HTTPRoute management so opt-out can clean up without probing other deployments. */
+    private Boolean httpRouteManaged;
+
+    /** Whether a candidate may have received traffic and needs draining on rollback. */
+    private Boolean httpRouteDrainPending;
+
+    /** Route identity, generation and Gateway controller when acknowledged, otherwise absent. */
+    private String httpRouteReadyRevision;
+
     /** Error information about the FlinkBlueGreenDeployment. */
     private String error;
+
+    public FlinkBlueGreenDeploymentStatus(
+            JobStatus jobStatus,
+            FlinkBlueGreenDeploymentState blueGreenState,
+            String lastReconciledSpec,
+            String lastReconciledTimestamp,
+            String abortTimestamp,
+            String deploymentReadyTimestamp,
+            String savepointTriggerId,
+            String error) {
+        this(
+                jobStatus,
+                blueGreenState,
+                lastReconciledSpec,
+                lastReconciledTimestamp,
+                abortTimestamp,
+                deploymentReadyTimestamp,
+                savepointTriggerId,
+                null,
+                null,
+                null,
+                error);
+    }
 }

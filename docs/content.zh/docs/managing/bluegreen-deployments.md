@@ -146,7 +146,50 @@ For reaching the Flink Web UI and REST API there are two ingress layers, both cr
 - An ingress defined at the top level of the spec (`spec.ingress`) is owned by the blue/green resource and always routes to the REST service of the currently active deployment.
 - An ingress defined inside the template (`spec.template.spec.ingress`) is created per child, with the color prefixed to its ingress template so that the blue and green endpoints do not collide.
 
-Traffic switching happens through the active ingress: when a transition completes, its backend is updated from the old to the new REST service, for example from `basic-bg-example-blue-rest` to `basic-bg-example-green-rest`, and the ingress controller shifts connections to the new target service without downtime. When ingress management is disabled, no ingress is created or updated and traffic management is expected to be handled externally.
+Traffic switching happens through the active ingress: when a transition completes, its backend is updated from the old to the new REST service, for example from `basic-bg-example-blue-rest` to `basic-bg-example-green-rest`, and the ingress controller shifts connections to the new target service without downtime. The ingress management setting does not affect HTTPRoutes.
+
+### Gateway API HTTPRoute
+
+Use `spec.httpRoute` on a `FlinkBlueGreenDeployment` to expose the Flink Web UI and REST API through an existing [Gateway](https://gateway-api.sigs.k8s.io/api-types/gateway/).
+Deployments that omit this field require no Gateway API installation. The operator manages only the [HTTPRoute](https://gateway-api.sigs.k8s.io/api-types/httproute/).
+It does not create Gateways, listeners, certificates or Services.
+
+1. Install the Gateway API v1 CRDs and a Gateway controller. Configure a listener whose `allowedRoutes` permits HTTPRoutes from the deployment namespace. Restrict access to trusted clients because the route exposes the REST API as well as the UI.
+2. On upgrades, [replace the Flink CRDs]({{< ref "docs/operations/upgrade#2-upgrading-the-crds" >}}), including `FlinkBlueGreenDeployment`, **before** upgrading the operator and its RBAC. Helm upgrades do not replace CRDs.
+3. Set the Helm value `rbac.httpRouteRule.create=true` or grant the operator `get`, `create`, `update` and `delete` on `httproutes.gateway.networking.k8s.io` in the deployment namespace.
+
+Add the following fields alongside `spec.template`. Set `gatewayName` to the Gateway's name and `controllerName` to the exact `spec.controllerName` of its GatewayClass.
+The optional `gatewayNamespace` defaults to the deployment namespace. Omit `sectionName` to select all compatible listeners or `hostnames` to match all hostnames permitted by the listener.
+
+```yaml
+spec:
+  configuration:
+    kubernetes.operator.bluegreen.deployment-deletion.delay: "30 s"
+  httpRoute:
+    gatewayName: flink-gateway
+    controllerName: gateway.envoyproxy.io/gatewayclass-controller
+    sectionName: https
+    hostnames:
+      - flink.example.com
+```
+
+When the first child is ready, the operator creates a route with the name and namespace of the blue/green resource.
+It matches the path prefix `/` and forwards to the child's existing `<name>-blue-rest` or `<name>-green-rest` Service on its configured REST port.
+On the first deployment, `ACTIVE_BLUE` and `RUNNING` describe Flink readiness only. The HTTPRoute can still be pending or rejected.
+Before relying on the endpoint, inspect `kubectl describe httproute <name>` for the expected parent, controller and conditions.
+Check the Gateway and its listener with `kubectl describe gateway <gateway-name> -n <gateway-namespace>`, then send a request through the listener using the configured hostname and verify the expected job in the response.
+
+The operator checks for route changes on the blue/green reconciliation interval. Route-only changes leave the job running.
+Removing `spec.httpRoute` deletes the owned route. Deleting the parent also removes it through Kubernetes garbage collection.
+An existing route with a different owner blocks reconciliation. If you also configure an Ingress, use distinct endpoints because the two controllers can switch traffic at different times.
+
+During promotion, the operator changes the backend when the candidate is running and stable, while both children still exist.
+For the configured Gateway and controller, both `Accepted` and `ResolvedRefs` must be `True` for the current route generation before the deletion delay starts.
+The operator checks again before deleting the old child. If the candidate loses readiness, the operator restores the old backend and waits for the same acknowledgement and deletion delay before suspending the candidate on abort. It checks the restored route again before suspension.
+Missing, stale or negative conditions keep both children in place. Inspect `kubectl describe httproute <name>` and the operator logs if a transition stalls.
+
+These conditions report control plane acceptance. Traffic can still reach the previous backend while proxies apply the change or drain connections.
+The default deletion delay of `0 ms` provides no extra drain time after acknowledgement. Set a delay suitable for your Gateway implementation and verify cutovers with client traffic.
 
 ## Health Monitoring and Recovery
 

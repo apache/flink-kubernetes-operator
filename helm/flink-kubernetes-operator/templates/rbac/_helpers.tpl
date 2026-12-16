@@ -167,6 +167,17 @@ rules:
       - update
       - patch
       - delete
+{{- if (default dict .Values.rbac.httpRouteRule).create }}
+  - apiGroups:
+      - gateway.networking.k8s.io
+    resources:
+      - httproutes
+    verbs:
+      - get
+      - create
+      - update
+      - delete
+{{- end }}
   - apiGroups:
       - coordination.k8s.io
     resources:

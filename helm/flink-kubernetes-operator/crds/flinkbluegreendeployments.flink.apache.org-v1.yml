@@ -28,6 +28,26 @@ spec:
                 additionalProperties:
                   type: "string"
                 type: "object"
+              httpRoute:
+                properties:
+                  controllerName:
+                    pattern: "^[^/ ]+/[^ ]+$"
+                    type: "string"
+                  gatewayName:
+                    pattern: "^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$"
+                    type: "string"
+                  gatewayNamespace:
+                    type: "string"
+                  hostnames:
+                    items:
+                      type: "string"
+                    type: "array"
+                  sectionName:
+                    type: "string"
+                required:
+                - "controllerName"
+                - "gatewayName"
+                type: "object"
               ingress:
                 properties:
                   annotations:
@@ -11462,6 +11482,12 @@ spec:
               deploymentReadyTimestamp:
                 type: "string"
               error:
+                type: "string"
+              httpRouteDrainPending:
+                type: "boolean"
+              httpRouteManaged:
+                type: "boolean"
+              httpRouteReadyRevision:
                 type: "string"
               jobStatus:
                 properties:

@@ -23,6 +23,7 @@ import org.apache.flink.kubernetes.operator.api.status.FlinkBlueGreenDeploymentS
 import org.apache.flink.kubernetes.operator.config.FlinkConfigManager;
 import org.apache.flink.kubernetes.operator.controller.bluegreen.BlueGreenContext;
 import org.apache.flink.kubernetes.operator.controller.bluegreen.BlueGreenDeploymentService;
+import org.apache.flink.kubernetes.operator.controller.bluegreen.BlueGreenHttpRoute;
 import org.apache.flink.kubernetes.operator.controller.bluegreen.BlueGreenStateHandlerRegistry;
 import org.apache.flink.kubernetes.operator.controller.bluegreen.handlers.BlueGreenStateHandler;
 import org.apache.flink.kubernetes.operator.health.CanaryResourceManager;
@@ -89,7 +90,8 @@ public class FlinkBlueGreenDeploymentController implements Reconciler<FlinkBlueG
             StatusRecorder<FlinkBlueGreenDeployment, FlinkBlueGreenDeploymentStatus>
                     statusRecorder) {
         this.ctxFactory = ctxFactory;
-        this.handlerRegistry = new BlueGreenStateHandlerRegistry();
+        this.handlerRegistry =
+                new BlueGreenStateHandlerRegistry(new BlueGreenDeploymentService(statusRecorder));
         this.flinkConfigManager = flinkConfigManager;
         this.statusRecorder = statusRecorder;
     }
@@ -143,6 +145,17 @@ public class FlinkBlueGreenDeploymentController implements Reconciler<FlinkBlueG
                     "Processing state: {} for deployment: {}",
                     currentState,
                     context.getDeploymentName());
+
+            // Persist the opt-in before the first write so a crash followed by opt-out cannot
+            // orphan a route. Deployments that never opted in need no Gateway API discovery.
+            if (bgDeployment.getSpec().getHttpRoute() != null) {
+                if (!Boolean.TRUE.equals(deploymentStatus.getHttpRouteManaged())) {
+                    deploymentStatus.setHttpRouteManaged(true);
+                    statusRecorder.patchAndCacheStatus(bgDeployment, josdkContext.getClient());
+                }
+            } else if (Boolean.TRUE.equals(deploymentStatus.getHttpRouteManaged())) {
+                BlueGreenHttpRoute.remove(context);
+            }
 
             BlueGreenStateHandler handler = handlerRegistry.getHandler(currentState);
             UpdateControl<FlinkBlueGreenDeployment> updateControl = handler.handle(context);

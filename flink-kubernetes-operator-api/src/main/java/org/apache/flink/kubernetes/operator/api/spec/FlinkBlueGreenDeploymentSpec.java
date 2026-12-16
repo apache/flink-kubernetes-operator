@@ -43,4 +43,14 @@ public class FlinkBlueGreenDeploymentSpec {
     @Nullable private IngressSpec ingress;
 
     private FlinkDeploymentTemplateSpec template;
+
+    /** Optional Gateway API HTTPRoute managed independently of ingress. */
+    @Nullable private HttpRouteSpec httpRoute;
+
+    public FlinkBlueGreenDeploymentSpec(
+            Map<String, String> configuration,
+            IngressSpec ingress,
+            FlinkDeploymentTemplateSpec template) {
+        this(configuration, ingress, template, null);
+    }
 }
