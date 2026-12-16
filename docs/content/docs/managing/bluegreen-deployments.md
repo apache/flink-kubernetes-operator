@@ -139,7 +139,7 @@ Changes that arrive while a transition is already running are applied to the inc
 
 ## Kubernetes Resources
 
-The resource materializes as up to two child `FlinkDeployment` resources named `<name>-blue` and `<name>-green`, each a complete Flink cluster with the standard object tree shown in the [Deployment Overview]({{< ref "docs/deployment/overview" >}}). In steady state only the active child exists, during transitions both do. The children are owned by the blue/green resource, so deleting it removes both together with everything below them. They are managed entirely by the controller and should not be edited directly, manual changes are overwritten when the controller next reconciles the template.
+The resource materializes as up to two child `FlinkDeployment` resources named `<name>-blue` and `<name>-green`, each a complete Flink cluster with the standard object tree shown in the [Deployment Overview]({{< ref "docs/deployment/overview" >}}). In steady state only the active child exists, during transitions both do. The children are owned by the blue/green resource. Deleting it deletes both children and waits for them: the resource stays in `Terminating` until their clusters are gone. The resource carries the operator finalizer `flinkbluegreendeployments.flink.apache.org/finalizer` for this. Operator versions before 1.17 do not know it, so after a downgrade it has to be removed by hand before the resource can be deleted. They are managed entirely by the controller and should not be edited directly, manual changes are overwritten when the controller next reconciles the template.
 
 For reaching the Flink Web UI and REST API there are two ingress layers, both created only while the operator manages ingress resources (`kubernetes.operator.ingress.manage`, enabled by default):
 
@@ -169,7 +169,7 @@ Blue/green behavior is configured on the resource itself, in the `configuration`
 | Key                                                                | Default | Description                                                                                |
 |--------------------------------------------------------------------|---------|--------------------------------------------------------------------------------------------|
 | `kubernetes.operator.bluegreen.abort.grace-period`                 | 10 min  | Maximum time the new deployment is given to become stable before the transition is aborted |
-| `kubernetes.operator.bluegreen.reconciliation.reschedule-interval` | 15 s    | How often the controller re-checks progress during savepointing and transitions            |
+| `kubernetes.operator.bluegreen.reconciliation.reschedule-interval` | 15 s    | How often the controller re-checks progress during savepointing, transitions and deletion  |
 | `kubernetes.operator.bluegreen.deployment-deletion.delay`          | 0 ms    | Extra time the old deployment is kept running after the new one becomes stable             |
 
 The same options are listed with their formal defaults under [Blue/Green Deployment Configuration]({{< ref "docs/deployment/configuration#bluegreen-configuration" >}}).

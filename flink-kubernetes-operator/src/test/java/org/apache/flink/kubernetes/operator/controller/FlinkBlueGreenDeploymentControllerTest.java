@@ -42,6 +42,8 @@ import org.apache.flink.kubernetes.operator.api.status.ReconciliationState;
 import org.apache.flink.kubernetes.operator.api.utils.SpecUtils;
 import org.apache.flink.kubernetes.operator.config.FlinkConfigManager;
 import org.apache.flink.kubernetes.operator.health.CanaryResourceManager;
+import org.apache.flink.kubernetes.operator.metrics.MetricManager;
+import org.apache.flink.kubernetes.operator.metrics.TestingMetricListener;
 import org.apache.flink.kubernetes.operator.utils.IngressUtils;
 
 import io.fabric8.kubernetes.api.model.ObjectMetaBuilder;
@@ -49,6 +51,7 @@ import io.fabric8.kubernetes.api.model.networking.v1.Ingress;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import io.fabric8.kubernetes.client.server.mock.EnableKubernetesMockClient;
 import io.javaoperatorsdk.operator.api.reconciler.Context;
+import io.javaoperatorsdk.operator.api.reconciler.DeleteControl;
 import io.javaoperatorsdk.operator.api.reconciler.UpdateControl;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -76,6 +79,7 @@ import static org.apache.flink.kubernetes.operator.api.utils.BaseTestUtils.TEST_
 import static org.apache.flink.kubernetes.operator.config.KubernetesOperatorConfigOptions.BLUEGREEN_ABORT_GRACE_PERIOD;
 import static org.apache.flink.kubernetes.operator.config.KubernetesOperatorConfigOptions.BLUEGREEN_DEPLOYMENT_DELETION_DELAY;
 import static org.apache.flink.kubernetes.operator.config.KubernetesOperatorConfigOptions.BLUEGREEN_RECONCILIATION_RESCHEDULING_INTERVAL;
+import static org.apache.flink.kubernetes.operator.metrics.FlinkBlueGreenDeploymentMetrics.COUNTER_NAME;
 import static org.apache.flink.kubernetes.operator.utils.bluegreen.BlueGreenUtils.instantStrToMillis;
 import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -103,6 +107,7 @@ public class FlinkBlueGreenDeploymentControllerTest {
     private static final String BLUE_CLUSTER_ID = TEST_DEPLOYMENT_NAME + "-blue";
     private static final String GREEN_CLUSTER_ID = TEST_DEPLOYMENT_NAME + "-green";
     private static final String REST_SVC_NAME_SUFFIX = "-rest";
+    private static final String CHILD_FINALIZER = "flinkdeployments.flink.apache.org/finalizer";
     private final FlinkConfigManager configManager = new FlinkConfigManager(new Configuration());
     private TestingFlinkService flinkService;
     private Context<FlinkBlueGreenDeployment> context;
@@ -135,6 +140,96 @@ public class FlinkBlueGreenDeploymentControllerTest {
         assertTrue(rs.updateControl.isNoUpdate());
         assertNull(rs.reconciledStatus);
         assertTrue(getFlinkDeployments().isEmpty());
+
+        assertTrue(cleanup(blueGreenDeployment).isRemoveFinalizer());
+    }
+
+    @Test
+    public void verifyCleanupDeletesChildAndWaitsForIt() throws Exception {
+        var rs = setupActiveBlueDeployment(FlinkVersion.v1_20);
+
+        // The child carries the finalizer of its own controller
+        var child = getFlinkDeployments().get(0);
+        child.getMetadata().setFinalizers(List.of(CHILD_FINALIZER));
+        kubernetesClient.resource(child).update();
+
+        var deleteControl = cleanup(rs.deployment);
+
+        assertFalse(deleteControl.isRemoveFinalizer());
+        assertTrue(deleteControl.getScheduleDelay().isPresent());
+        var children = getFlinkDeployments();
+        assertEquals(1, children.size());
+        assertTrue(children.get(0).isMarkedForDeletion());
+
+        // The child is still terminating, the resource keeps waiting
+        assertFalse(cleanup(rs.deployment).isRemoveFinalizer());
+        assertEquals(1, getFlinkDeployments().size());
+
+        // The cleanup of the child completed
+        child = getFlinkDeployments().get(0);
+        child.getMetadata().setFinalizers(List.of());
+        kubernetesClient.resource(child).update();
+        assertTrue(getFlinkDeployments().isEmpty());
+
+        assertTrue(cleanup(rs.deployment).isRemoveFinalizer());
+    }
+
+    @Test
+    public void verifyCleanupDuringTransitionDeletesBothChildren() throws Exception {
+        var rs = setupActiveBlueDeployment(FlinkVersion.v1_20);
+
+        simulateChangeInSpec(rs.deployment, UUID.randomUUID().toString(), 0, null);
+        rs = reconcile(rs.deployment);
+        assertEquals(
+                FlinkBlueGreenDeploymentState.TRANSITIONING_TO_GREEN,
+                rs.reconciledStatus.getBlueGreenState());
+        assertEquals(2, getFlinkDeployments().size());
+
+        assertFalse(cleanup(rs.deployment).isRemoveFinalizer());
+        assertTrue(getFlinkDeployments().isEmpty());
+
+        assertTrue(cleanup(rs.deployment).isRemoveFinalizer());
+    }
+
+    @Test
+    public void verifyCleanupIgnoresDeploymentsOfOthers() throws Exception {
+        var rs = setupActiveBlueDeployment(FlinkVersion.v1_20);
+
+        var unrelated = TestUtils.buildApplicationCluster();
+        unrelated.getMetadata().setName("unrelated");
+        kubernetesClient.resource(unrelated).create();
+
+        assertFalse(cleanup(rs.deployment).isRemoveFinalizer());
+        assertTrue(cleanup(rs.deployment).isRemoveFinalizer());
+
+        var deployments = getFlinkDeployments();
+        assertEquals(1, deployments.size());
+        assertEquals("unrelated", deployments.get(0).getMetadata().getName());
+        assertFalse(deployments.get(0).isMarkedForDeletion());
+    }
+
+    @Test
+    public void verifyCleanupRemovesMetrics() throws Exception {
+        var metricListener = new TestingMetricListener(new Configuration());
+        testController =
+                new TestingFlinkBlueGreenDeploymentController(
+                        configManager,
+                        flinkService,
+                        MetricManager.createFlinkBlueGreenDeploymentMetricManager(
+                                new Configuration(), metricListener.getMetricGroup()));
+        var countId =
+                metricListener.getNamespaceMetricId(
+                        FlinkBlueGreenDeployment.class, TEST_NAMESPACE, COUNTER_NAME);
+
+        var rs = setupActiveBlueDeployment(FlinkVersion.v1_20);
+        assertEquals(1, metricListener.getGauge(countId).get().getValue());
+
+        // The metrics stay while the resource waits for its child
+        assertFalse(cleanup(rs.deployment).isRemoveFinalizer());
+        assertEquals(1, metricListener.getGauge(countId).get().getValue());
+
+        assertTrue(cleanup(rs.deployment).isRemoveFinalizer());
+        assertEquals(0, metricListener.getGauge(countId).get().getValue());
     }
 
     @ParameterizedTest
@@ -1738,6 +1833,10 @@ public class FlinkBlueGreenDeploymentControllerTest {
                 updateControl.isNoUpdate()
                         ? blueGreenDeployment.getStatus()
                         : updateControl.getResource().get().getStatus());
+    }
+
+    private DeleteControl cleanup(FlinkBlueGreenDeployment blueGreenDeployment) {
+        return testController.cleanup(blueGreenDeployment, context);
     }
 
     private void simulateSubmitAndSuccessfulJobStart(FlinkDeployment deployment) throws Exception {

@@ -274,7 +274,7 @@ The mechanism is a per-controller status cache that is also the write path:
 
 ## Deletion and Cleanup
 
-A deletion trigger runs the controller's cleanup path instead of the reconcile pipeline. The job-carrying and snapshot resources carry a finalizer, so the Kubernetes object stays visible until their cleanup completes, while `FlinkBlueGreenDeployment` has no finalizer of its own.
+A deletion trigger runs the controller's cleanup path instead of the reconcile pipeline. Every managed resource carries a finalizer, so the Kubernetes object stays visible until its cleanup completes. The pass below is the one of the job-carrying resources, `FlinkBlueGreenDeployment` only deletes its child deployments and waits for them.
 
 ```
  cleanup pass
@@ -292,7 +292,7 @@ A deletion trigger runs the controller's cleanup path instead of the reconcile p
 | Session `FlinkDeployment`     | Blocked with a warning event while managed session jobs exist (`kubernetes.operator.session.deletion.block-on-session-jobs`), then while unmanaged jobs run in the cluster (`kubernetes.operator.session.deletion.block-on-unmanaged-jobs`), both `true` by default. Once clear, the cluster and its HA metadata are deleted                                |
 | `FlinkSessionJob`             | The job is cancelled in its session cluster, honoring the same savepoint option. An unhealthy cluster without HA releases the job uncancelled, with HA enabled the cancellation waits for the cluster, and a cluster already being deleted skips it, unless that cluster blocks on its session jobs, where cancelling is exactly what unblocks the deletion |
 | `FlinkStateSnapshot`          | Checkpoints and savepoints without `disposeOnDelete` detach immediately. A disposable savepoint waits out an in-progress trigger and is disposed through the referenced job's cluster, while failed, pending, and abandoned snapshots are released without disposal                                                                                         |
-| `FlinkBlueGreenDeployment`    | Nothing of its own: the child deployments cascade through owner references into the application cleanup                                                                                                                                                                                                                                                     |
+| `FlinkBlueGreenDeployment`    | The child deployments are deleted, which runs the application cleanup for each of them, and the resource keeps its finalizer until they are gone                                                                                                                                                                                                            |
 
 Two details round out deletion: the JobManager and TaskManager Deployments are deleted with Foreground propagation by default (`kubernetes.operator.resource.deletion.propagation`), and the unmanaged-jobs check runs only while the managed one is also enabled, so disabling `block-on-session-jobs` disables both.
 

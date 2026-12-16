@@ -28,7 +28,9 @@ import org.apache.flink.kubernetes.operator.metrics.MetricManager;
 import org.apache.flink.kubernetes.operator.reconciler.ReconciliationUtils;
 import org.apache.flink.kubernetes.operator.utils.StatusRecorder;
 
+import io.javaoperatorsdk.operator.api.reconciler.Cleaner;
 import io.javaoperatorsdk.operator.api.reconciler.Context;
+import io.javaoperatorsdk.operator.api.reconciler.DeleteControl;
 import io.javaoperatorsdk.operator.api.reconciler.ErrorStatusUpdateControl;
 import io.javaoperatorsdk.operator.api.reconciler.Reconciler;
 import io.javaoperatorsdk.operator.api.reconciler.UpdateControl;
@@ -37,7 +39,7 @@ import lombok.Getter;
 
 /** A wrapper around {@link FlinkBlueGreenDeploymentController} used by unit tests. */
 public class TestingFlinkBlueGreenDeploymentController
-        implements Reconciler<FlinkBlueGreenDeployment> {
+        implements Reconciler<FlinkBlueGreenDeployment>, Cleaner<FlinkBlueGreenDeployment> {
 
     @Getter private TestingFlinkResourceContextFactory contextFactory;
 
@@ -45,6 +47,13 @@ public class TestingFlinkBlueGreenDeploymentController
 
     public TestingFlinkBlueGreenDeploymentController(
             FlinkConfigManager configManager, TestingFlinkService flinkService) {
+        this(configManager, flinkService, new MetricManager<>());
+    }
+
+    public TestingFlinkBlueGreenDeploymentController(
+            FlinkConfigManager configManager,
+            TestingFlinkService flinkService,
+            MetricManager<FlinkBlueGreenDeployment> metricManager) {
         contextFactory =
                 new TestingFlinkResourceContextFactory(
                         configManager,
@@ -53,7 +62,7 @@ public class TestingFlinkBlueGreenDeploymentController
                         null);
 
         StatusRecorder<FlinkBlueGreenDeployment, FlinkBlueGreenDeploymentStatus> statusRecorder =
-                new StatusRecorder<>(new MetricManager<>(), (resource, status) -> {});
+                new StatusRecorder<>(metricManager, (resource, status) -> {});
 
         flinkBlueGreenDeploymentController =
                 new FlinkBlueGreenDeploymentController(
@@ -67,6 +76,14 @@ public class TestingFlinkBlueGreenDeploymentController
             throws Exception {
         var cloned = ReconciliationUtils.clone(flinkBlueGreenDeployment);
         return flinkBlueGreenDeploymentController.reconcile(cloned, context);
+    }
+
+    @Override
+    public DeleteControl cleanup(
+            FlinkBlueGreenDeployment flinkBlueGreenDeployment,
+            Context<FlinkBlueGreenDeployment> context) {
+        var cloned = ReconciliationUtils.clone(flinkBlueGreenDeployment);
+        return flinkBlueGreenDeploymentController.cleanup(cloned, context);
     }
 
     @Override

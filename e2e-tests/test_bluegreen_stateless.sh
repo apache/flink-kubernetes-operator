@@ -57,6 +57,6 @@ wait_for_status $APPLICATION_IDENTIFIER '.status.blueGreenState' ACTIVE_GREEN ${
 echo "Deleting test B/G resources" $BG_CLUSTER_ID
 kubectl delete flinkbluegreendeployments/$BG_CLUSTER_ID &
 echo "Waiting for deployment to be deleted..."
-kubectl wait --for=delete flinkbluegreendeployments/$BG_CLUSTER_ID
+kubectl wait --for=delete flinkbluegreendeployments/$BG_CLUSTER_ID --timeout=${TIMEOUT}s
 
 echo "Successfully run the Flink Blue/Green Deployments test"
