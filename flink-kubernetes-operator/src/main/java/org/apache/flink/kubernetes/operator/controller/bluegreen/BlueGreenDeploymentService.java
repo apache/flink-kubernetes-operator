@@ -524,6 +524,16 @@ public class BlueGreenDeploymentService {
     @Nullable
     private UpdateControl<FlinkBlueGreenDeployment> reconcileTransitionRoute(
             BlueGreenContext context, TransitionState transition, boolean ready) {
+        final var status = context.getDeploymentStatus();
+        if (Boolean.TRUE.equals(status.getHttpRouteDrainPending())
+                && (transition.currentDeployment == null
+                        || transition.currentDeployment.isMarkedForDeletion())) {
+            // Source deletion can succeed before the parent status write. Rollback is no longer
+            // possible, even if the promoted child has since lost readiness.
+            BlueGreenHttpRoute.reconcile(context, transition.nextDeployment);
+            return finalizeBlueGreenDeployment(context, transition.nextState);
+        }
+
         if (transition.currentDeployment == null
                 || isChildSuspended(transition.currentDeployment)) {
             // In-place patches can have a suspended sibling retained after an earlier abort.
@@ -537,7 +547,6 @@ public class BlueGreenDeploymentService {
             return null;
         }
 
-        final var status = context.getDeploymentStatus();
         if (ready && !Boolean.TRUE.equals(status.getHttpRouteDrainPending())) {
             // A crash after the route write must not let rollback skip the drain delay.
             status.setHttpRouteDrainPending(true);
