@@ -2274,12 +2274,14 @@ public class FlinkBlueGreenDeploymentControllerTest {
         assertHttpRouteBackend(BLUE_CLUSTER_ID);
     }
 
-    @Test
-    void verifyHttpRouteAbortReplaysWhenFailedChildSuspendedBeforeParentStatusWrite()
-            throws Exception {
+    @ParameterizedTest(name = "source route acknowledged = {0}")
+    @ValueSource(booleans = {false, true})
+    void verifyHttpRouteAbortReplaysWhenFailedChildSuspendedBeforeParentStatusWrite(
+            boolean sourceRouteAcknowledged) throws Exception {
         var rs = startHttpRouteTransition();
         var generation = setMockRouteGeneration(assertHttpRouteBackend(BLUE_CLUSTER_ID), 1L);
-        setHttpRouteStatus(generation, GATEWAY_CONTROLLER, GATEWAY_LISTENER, true);
+        setHttpRouteStatus(
+                generation, GATEWAY_CONTROLLER, GATEWAY_LISTENER, sourceRouteAcknowledged);
         rs.reconciledStatus.setAbortTimestamp(Instant.EPOCH.plusSeconds(1).toString());
         var deployment = kubernetesClient.resource(rs.deployment).updateStatus();
 

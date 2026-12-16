@@ -180,13 +180,13 @@ Before relying on the endpoint, inspect `kubectl describe httproute <name>` for 
 Check the Gateway and its listener with `kubectl describe gateway <gateway-name> -n <gateway-namespace>`, then send a request through the listener using the configured hostname and verify the expected job in the response.
 
 The operator checks for route changes on the blue/green reconciliation interval. Route-only changes leave the job running.
-Removing `spec.httpRoute` deletes the owned route. Deleting the parent also removes it through Kubernetes garbage collection.
+Removing `spec.httpRoute` deletes the owned route. Keep HTTPRoute permissions and the Gateway API CRDs in place until the operator has removed the route. Deleting the parent also removes it through Kubernetes garbage collection.
 An existing route with a different owner blocks reconciliation. If you also configure an Ingress, use distinct endpoints because the two controllers can switch traffic at different times.
 
 During promotion, the operator changes the backend when the candidate is running and stable, while both children still exist.
 For the configured Gateway and controller, both `Accepted` and `ResolvedRefs` must be `True` for the current route generation before the deletion delay starts.
 The operator checks again before deleting the old child. If the candidate loses readiness, the operator restores the old backend and waits for the same acknowledgement and deletion delay before suspending the candidate on abort. It checks the restored route again before suspension.
-Missing, stale or negative conditions keep both children in place. Inspect `kubectl describe httproute <name>` and the operator logs if a transition stalls.
+Once cutover starts, missing, stale or negative conditions keep both children in place. If the candidate never reached cutover, an unacknowledged source route does not prevent aborting the candidate. Inspect `kubectl describe httproute <name>` and the operator logs if a transition stalls.
 
 These conditions report control plane acceptance. Traffic can still reach the previous backend while proxies apply the change or drain connections.
 The default deletion delay of `0 ms` provides no extra drain time after acknowledgement. Set a delay suitable for your Gateway implementation and verify cutovers with client traffic.

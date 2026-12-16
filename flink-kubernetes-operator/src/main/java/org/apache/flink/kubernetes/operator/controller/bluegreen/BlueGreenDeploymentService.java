@@ -558,7 +558,17 @@ public class BlueGreenDeploymentService {
             return null;
         }
 
-        if (ready && !Boolean.TRUE.equals(status.getHttpRouteDrainPending())) {
+        if (!Boolean.TRUE.equals(status.getHttpRouteDrainPending())) {
+            // Before the first cutover, the candidate cannot be serving traffic.
+            if (!ready) {
+                if (isChildSuspended(transition.nextDeployment)) {
+                    return finishAbort(
+                            context,
+                            transition.nextState,
+                            transition.nextDeployment.getMetadata().getName());
+                }
+                return null;
+            }
             // A crash after the route write must not let rollback skip the drain delay.
             status.setHttpRouteDrainPending(true);
             status.setHttpRouteReadyRevision(null);
@@ -586,10 +596,6 @@ public class BlueGreenDeploymentService {
                     transition.nextDeployment.getMetadata().getName());
         }
 
-        if (!Boolean.TRUE.equals(status.getHttpRouteDrainPending())) {
-            // The candidate never received traffic.
-            return null;
-        }
         if (!revision.equals(status.getHttpRouteReadyRevision())) {
             status.setHttpRouteReadyRevision(revision);
             // Promotion starts its delay in shouldWeDelete. On rollback, drain the failed
