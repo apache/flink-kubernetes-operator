@@ -144,7 +144,7 @@ The resource materializes as up to two child `FlinkDeployment` resources named `
 For reaching the Flink Web UI and REST API there are two ingress layers, both created only while the operator manages ingress resources (`kubernetes.operator.ingress.manage`, enabled by default):
 
 - An ingress defined at the top level of the spec (`spec.ingress`) is owned by the blue/green resource and always routes to the REST service of the currently active deployment.
-- An ingress defined inside the template (`spec.template.spec.ingress`) is created per child, with the color prefixed to its ingress template so that the blue and green endpoints do not collide.
+- An ingress defined inside the template (`spec.template.spec.ingress`) is created per child from the template as it is written. The `{{name}}` placeholder resolves to the name of the child, `<name>-blue` or `<name>-green`, so a template that uses it gives the blue and green endpoints different addresses.
 
 Traffic switching happens through the active ingress: when a transition completes, its backend is updated from the old to the new REST service, for example from `basic-bg-example-blue-rest` to `basic-bg-example-green-rest`, and the ingress controller shifts connections to the new target service without downtime. When ingress management is disabled, no ingress is created or updated and traffic management is expected to be handled externally.
 
