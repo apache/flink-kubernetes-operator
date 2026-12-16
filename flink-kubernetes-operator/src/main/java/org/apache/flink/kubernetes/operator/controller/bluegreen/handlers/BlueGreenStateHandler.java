@@ -40,14 +40,4 @@ public interface BlueGreenStateHandler {
      * @return the supported FlinkBlueGreenDeploymentState
      */
     FlinkBlueGreenDeploymentState getSupportedState();
-
-    /**
-     * Validates if this handler can process the given state.
-     *
-     * @param state the state to validate
-     * @return true if this handler can process the state, false otherwise
-     */
-    default boolean canHandle(FlinkBlueGreenDeploymentState state) {
-        return getSupportedState() == state;
-    }
 }

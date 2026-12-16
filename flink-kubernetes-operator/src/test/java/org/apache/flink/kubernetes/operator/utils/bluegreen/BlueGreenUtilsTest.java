@@ -70,11 +70,7 @@ public class BlueGreenUtilsTest {
         // Test: Prepare a BLUE deployment
         FlinkDeployment blueDeployment =
                 BlueGreenUtils.prepareFlinkDeployment(
-                        context,
-                        BlueGreenDeploymentType.BLUE,
-                        null,
-                        true,
-                        bgDeployment.getMetadata());
+                        context, BlueGreenDeploymentType.BLUE, null, true);
 
         // Verify child deployment name is correctly set in metadata
         String expectedChildName = parentDeploymentName + "-blue";
@@ -148,8 +144,7 @@ public class BlueGreenUtilsTest {
                         context,
                         BlueGreenDeploymentType.GREEN,
                         null, // No lastCheckpoint
-                        false, // Not first deployment
-                        bgDeployment.getMetadata());
+                        false); // Not first deployment
 
         // Assert: initialSavepointPath should be used for STATELESS
         assertNotNull(result.getSpec().getJob().getInitialSavepointPath());
@@ -181,8 +176,7 @@ public class BlueGreenUtilsTest {
                         context,
                         BlueGreenDeploymentType.GREEN,
                         null, // null = nonce changed, no new savepoint taken
-                        false,
-                        bgDeployment.getMetadata());
+                        false);
 
         assertEquals(initialPath, result.getSpec().getJob().getInitialSavepointPath());
     }
@@ -218,8 +212,7 @@ public class BlueGreenUtilsTest {
                         context,
                         BlueGreenDeploymentType.GREEN,
                         triggered, // Fresh savepoint provided
-                        false,
-                        bgDeployment.getMetadata());
+                        false);
 
         assertEquals(freshSavepoint, result.getSpec().getJob().getInitialSavepointPath());
     }
