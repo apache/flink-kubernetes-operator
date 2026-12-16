@@ -24,6 +24,7 @@ import org.apache.flink.kubernetes.operator.api.spec.ConfigObjectNode;
 import org.apache.flink.kubernetes.operator.api.spec.FlinkBlueGreenDeploymentSpec;
 import org.apache.flink.kubernetes.operator.api.spec.FlinkDeploymentSpec;
 import org.apache.flink.kubernetes.operator.api.spec.FlinkDeploymentTemplateSpec;
+import org.apache.flink.kubernetes.operator.api.spec.IngressSpec;
 import org.apache.flink.kubernetes.operator.api.spec.JobSpec;
 import org.apache.flink.kubernetes.operator.api.spec.UpgradeMode;
 import org.apache.flink.kubernetes.operator.api.status.FlinkBlueGreenDeploymentStatus;
@@ -32,6 +33,7 @@ import org.apache.flink.kubernetes.operator.api.status.SavepointFormatType;
 import org.apache.flink.kubernetes.operator.api.status.SnapshotTriggerType;
 import org.apache.flink.kubernetes.operator.api.utils.SpecUtils;
 import org.apache.flink.kubernetes.operator.controller.bluegreen.BlueGreenContext;
+import org.apache.flink.kubernetes.operator.utils.IngressUtils;
 
 import io.fabric8.kubernetes.api.model.ObjectMetaBuilder;
 import org.junit.jupiter.api.Test;
@@ -87,6 +89,48 @@ public class BlueGreenUtilsTest {
                 "s3://" + parentDeploymentName + "/highavailability",
                 resultFlinkConfig.get("high-availability.storageDir"));
         assertEquals(parentDeploymentName + ".jm", resultFlinkConfig.get("metrics.scope.jm"));
+    }
+
+    @Test
+    public void testPrepareFlinkDeploymentKeepsIngressTemplate() {
+        // The three template forms of the ingress documentation
+        assertChildIngress(
+                "{{name}}.{{namespace}}.flink.k8s.io/", "%s.test-namespace.flink.k8s.io", "/");
+        assertChildIngress(
+                "flink.k8s.io/{{namespace}}/{{name}}(/|$)(.*)",
+                "flink.k8s.io",
+                "/test-namespace/%s(/|$)(.*)");
+        assertChildIngress("/{{namespace}}/{{name}}(/|$)(.*)", "", "/test-namespace/%s(/|$)(.*)");
+    }
+
+    private void assertChildIngress(String template, String expectedHost, String expectedPath) {
+        FlinkBlueGreenDeployment bgDeployment = buildBlueGreenDeployment("my-app", TEST_NAMESPACE);
+        bgDeployment
+                .getSpec()
+                .getTemplate()
+                .getSpec()
+                .setIngress(IngressSpec.builder().template(template).build());
+        BlueGreenContext context = createContext(bgDeployment);
+
+        for (var type : BlueGreenDeploymentType.values()) {
+            FlinkDeployment child =
+                    BlueGreenUtils.prepareFlinkDeployment(
+                            context, type, null, true, bgDeployment.getMetadata());
+            var childName = child.getMetadata().getName();
+
+            // The template reaches the child as it is written
+            assertEquals(template, child.getSpec().getIngress().getTemplate());
+
+            // and resolves to an endpoint of its own through the name of the child
+            var url = IngressUtils.getIngressUrl(template, childName, TEST_NAMESPACE);
+            assertEquals(String.format(expectedHost, childName), url.getHost());
+            assertEquals(String.format(expectedPath, childName), url.getPath());
+        }
+
+        // The template of the parent is left alone
+        assertEquals(
+                template,
+                bgDeployment.getSpec().getTemplate().getSpec().getIngress().getTemplate());
     }
 
     @Test
