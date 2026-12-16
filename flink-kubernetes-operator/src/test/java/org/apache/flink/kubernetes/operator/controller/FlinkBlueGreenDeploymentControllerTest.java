@@ -2486,6 +2486,49 @@ public class FlinkBlueGreenDeploymentControllerTest {
     }
 
     @Test
+    void verifyHttpRoutePromotionRetriesConflictWithoutRetiringSource() throws Exception {
+        var rs = startHttpRouteTransition();
+        var route = assertHttpRouteBackend(BLUE_CLUSTER_ID);
+        var deployment = rs.deployment;
+        simulateSuccessfulJobStart(getFlinkDeploymentByName(GREEN_CLUSTER_ID));
+
+        mockServer
+                .expect()
+                .put()
+                .withPath(
+                        "/apis/"
+                                + GATEWAY_GROUP
+                                + "/v1/namespaces/"
+                                + TEST_NAMESPACE
+                                + "/httproutes/"
+                                + TEST_DEPLOYMENT_NAME)
+                .andReturn(
+                        HttpURLConnection.HTTP_CONFLICT,
+                        new StatusBuilder().withCode(HttpURLConnection.HTTP_CONFLICT).build())
+                .once();
+
+        assertThatExceptionOfType(KubernetesClientException.class)
+                .isThrownBy(() -> reconcile(deployment))
+                .satisfies(
+                        error ->
+                                assertThat(error.getCode())
+                                        .isEqualTo(HttpURLConnection.HTTP_CONFLICT));
+        assertThat(assertHttpRouteBackend(BLUE_CLUSTER_ID).getMetadata().getResourceVersion())
+                .isEqualTo(route.getMetadata().getResourceVersion());
+
+        var persisted = kubernetesClient.resource(deployment).get();
+        assertThat(persisted.getStatus().getHttpRouteDrainPending()).isTrue();
+        assertThat(persisted.getStatus().getHttpRouteReadyRevision()).isNull();
+        assertThat(getFlinkDeploymentByName(BLUE_CLUSTER_ID).getSpec().getJob().getState())
+                .isEqualTo(JobState.RUNNING);
+
+        testController = new TestingFlinkBlueGreenDeploymentController(configManager, flinkService);
+        rs = reconcile(persisted);
+        assertHttpRouteTransitionPending(rs);
+        assertHttpRouteBackend(GREEN_CLUSTER_ID);
+    }
+
+    @Test
     void verifyHttpRouteOptOutRemovesOwnedRouteAndPreservesForeignRoute() throws Exception {
         var rs = initialPhaseBasicDeployment(buildHttpRouteDeployment(), true);
         simulateSubmitAndSuccessfulJobStart(getFlinkDeploymentByName(BLUE_CLUSTER_ID));
