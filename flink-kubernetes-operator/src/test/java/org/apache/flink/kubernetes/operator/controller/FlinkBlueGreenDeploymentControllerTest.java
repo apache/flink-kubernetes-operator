@@ -20,6 +20,7 @@ package org.apache.flink.kubernetes.operator.controller;
 import org.apache.flink.api.common.JobStatus;
 import org.apache.flink.configuration.CheckpointingOptions;
 import org.apache.flink.configuration.Configuration;
+import org.apache.flink.configuration.RestOptions;
 import org.apache.flink.configuration.TaskManagerOptions;
 import org.apache.flink.kubernetes.operator.TestUtils;
 import org.apache.flink.kubernetes.operator.TestingFlinkService;
@@ -30,6 +31,7 @@ import org.apache.flink.kubernetes.operator.api.spec.FlinkBlueGreenDeploymentSpe
 import org.apache.flink.kubernetes.operator.api.spec.FlinkDeploymentSpec;
 import org.apache.flink.kubernetes.operator.api.spec.FlinkDeploymentTemplateSpec;
 import org.apache.flink.kubernetes.operator.api.spec.FlinkVersion;
+import org.apache.flink.kubernetes.operator.api.spec.HttpRouteSpec;
 import org.apache.flink.kubernetes.operator.api.spec.IngressSpec;
 import org.apache.flink.kubernetes.operator.api.spec.JobManagerSpec;
 import org.apache.flink.kubernetes.operator.api.spec.JobSpec;
@@ -42,12 +44,24 @@ import org.apache.flink.kubernetes.operator.api.status.ReconciliationState;
 import org.apache.flink.kubernetes.operator.api.utils.SpecUtils;
 import org.apache.flink.kubernetes.operator.config.FlinkConfigManager;
 import org.apache.flink.kubernetes.operator.health.CanaryResourceManager;
+import org.apache.flink.kubernetes.operator.metrics.MetricManager;
 import org.apache.flink.kubernetes.operator.utils.IngressUtils;
+import org.apache.flink.kubernetes.operator.utils.StatusRecorder;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import io.fabric8.kubernetes.api.model.GenericKubernetesResource;
+import io.fabric8.kubernetes.api.model.GenericKubernetesResourceBuilder;
 import io.fabric8.kubernetes.api.model.ObjectMetaBuilder;
+import io.fabric8.kubernetes.api.model.OwnerReferenceBuilder;
+import io.fabric8.kubernetes.api.model.StatusBuilder;
+import io.fabric8.kubernetes.api.model.StatusDetailsBuilder;
 import io.fabric8.kubernetes.api.model.networking.v1.Ingress;
 import io.fabric8.kubernetes.client.KubernetesClient;
+import io.fabric8.kubernetes.client.KubernetesClientException;
+import io.fabric8.kubernetes.client.dsl.base.ResourceDefinitionContext;
 import io.fabric8.kubernetes.client.server.mock.EnableKubernetesMockClient;
+import io.fabric8.kubernetes.client.server.mock.KubernetesMockServer;
 import io.javaoperatorsdk.operator.api.reconciler.Context;
 import io.javaoperatorsdk.operator.api.reconciler.UpdateControl;
 import org.junit.jupiter.api.BeforeEach;
@@ -55,10 +69,12 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import javax.annotation.Nonnull;
 
 import java.io.IOException;
+import java.net.HttpURLConnection;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.HashMap;
@@ -67,6 +83,7 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Predicate;
 import java.util.stream.Stream;
 
 import static org.apache.flink.configuration.StateRecoveryOptions.SAVEPOINT_PATH;
@@ -76,7 +93,11 @@ import static org.apache.flink.kubernetes.operator.api.utils.BaseTestUtils.TEST_
 import static org.apache.flink.kubernetes.operator.config.KubernetesOperatorConfigOptions.BLUEGREEN_ABORT_GRACE_PERIOD;
 import static org.apache.flink.kubernetes.operator.config.KubernetesOperatorConfigOptions.BLUEGREEN_DEPLOYMENT_DELETION_DELAY;
 import static org.apache.flink.kubernetes.operator.config.KubernetesOperatorConfigOptions.BLUEGREEN_RECONCILIATION_RESCHEDULING_INTERVAL;
+import static org.apache.flink.kubernetes.operator.config.KubernetesOperatorConfigOptions.OPERATOR_MANAGE_INGRESS;
 import static org.apache.flink.kubernetes.operator.utils.bluegreen.BlueGreenUtils.instantStrToMillis;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
+import static org.assertj.core.api.Assertions.assertThatIllegalStateException;
 import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -103,12 +124,29 @@ public class FlinkBlueGreenDeploymentControllerTest {
     private static final String BLUE_CLUSTER_ID = TEST_DEPLOYMENT_NAME + "-blue";
     private static final String GREEN_CLUSTER_ID = TEST_DEPLOYMENT_NAME + "-green";
     private static final String REST_SVC_NAME_SUFFIX = "-rest";
+    private static final String GATEWAY_GROUP = "gateway.networking.k8s.io";
+    private static final String GATEWAY_CONTROLLER = "example.com/gateway-controller";
+    private static final String GATEWAY_NAME = "flink-gateway";
+    private static final String GATEWAY_NAMESPACE = "gateways";
+    private static final String GATEWAY_LISTENER = "https";
+    private static final String ROUTE_HOSTNAME = "flink.example.com";
+    private static final int ROUTE_REST_PORT = 8085;
+    private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
+    private static final ResourceDefinitionContext HTTP_ROUTE =
+            new ResourceDefinitionContext.Builder()
+                    .withGroup(GATEWAY_GROUP)
+                    .withVersion("v1")
+                    .withKind("HTTPRoute")
+                    .withPlural("httproutes")
+                    .withNamespaced(true)
+                    .build();
     private final FlinkConfigManager configManager = new FlinkConfigManager(new Configuration());
     private TestingFlinkService flinkService;
     private Context<FlinkBlueGreenDeployment> context;
     private TestingFlinkBlueGreenDeploymentController testController;
 
     private KubernetesClient kubernetesClient;
+    private KubernetesMockServer mockServer;
 
     @BeforeEach
     public void setup() {
@@ -1577,10 +1615,10 @@ public class FlinkBlueGreenDeploymentControllerTest {
         Long minReconciliationTs = System.currentTimeMillis() - 1;
 
         // Create the resource in the mock server before reconciling
-        kubernetesClient.resource(blueGreenDeployment).createOrReplace();
+        var storedDeployment = kubernetesClient.resource(blueGreenDeployment).createOrReplace();
 
         // 1a. Initializing deploymentStatus with this call
-        var rs = reconcile(blueGreenDeployment);
+        var rs = reconcile(storedDeployment);
 
         if (execAssertions) {
             assertTrue(rs.updateControl.getScheduleDelay().isPresent());
@@ -1970,6 +2008,7 @@ public class FlinkBlueGreenDeploymentControllerTest {
 
         // 2. Verify ingress points to Blue
         assertIngressPointsToService(BLUE_CLUSTER_ID + REST_SVC_NAME_SUFFIX);
+        assertThat(getHttpRoute()).isNull();
 
         // 3. Trigger transition to Green
         String customValue = UUID.randomUUID().toString();
@@ -1980,6 +2019,7 @@ public class FlinkBlueGreenDeploymentControllerTest {
 
         // 4. Verify ingress now points to Green
         assertIngressPointsToService(GREEN_CLUSTER_ID + REST_SVC_NAME_SUFFIX);
+        assertThat(getHttpRoute()).isNull();
     }
 
     @ParameterizedTest
@@ -2016,5 +2056,593 @@ public class FlinkBlueGreenDeploymentControllerTest {
 
         // 4. Verify ingress created and points to Green after transition completes
         assertIngressPointsToService(GREEN_CLUSTER_ID + REST_SVC_NAME_SUFFIX);
+    }
+
+    @Test
+    void verifyHttpRouteCreatedOnReadinessAndDoesNotRewriteUnchangedSpec() throws Exception {
+        configManager.updateDefaultConfig(new Configuration().set(OPERATOR_MANAGE_INGRESS, false));
+        var deployment = buildHttpRouteDeployment();
+        deployment.getSpec().setIngress(IngressSpec.builder().template(ROUTE_HOSTNAME).build());
+        deployment
+                .getSpec()
+                .getTemplate()
+                .getSpec()
+                .getFlinkConfiguration()
+                .put(RestOptions.PORT.key(), Integer.toString(ROUTE_REST_PORT));
+
+        var rs = initialPhaseBasicDeployment(deployment, true);
+        assertThat(getHttpRoute()).isNull();
+
+        simulateSubmitAndSuccessfulJobStart(getFlinkDeploymentByName(BLUE_CLUSTER_ID));
+        rs = reconcile(rs.deployment);
+
+        assertThat(rs.reconciledStatus.getBlueGreenState())
+                .isEqualTo(FlinkBlueGreenDeploymentState.ACTIVE_BLUE);
+        assertIngressDoesNotExist();
+        var route = assertHttpRouteBackend(BLUE_CLUSTER_ID);
+        var deploymentUid = rs.deployment.getMetadata().getUid();
+        assertThat(route.getApiVersion()).isEqualTo(GATEWAY_GROUP + "/v1");
+        assertThat(route.getKind()).isEqualTo("HTTPRoute");
+        assertThat(route.getMetadata().getOwnerReferences())
+                .singleElement()
+                .satisfies(
+                        owner -> {
+                            assertThat(owner.getApiVersion()).isEqualTo(deployment.getApiVersion());
+                            assertThat(owner.getKind()).isEqualTo(deployment.getKind());
+                            assertThat(owner.getName()).isEqualTo(TEST_DEPLOYMENT_NAME);
+                            assertThat(owner.getUid()).isEqualTo(deploymentUid);
+                            assertThat(owner.getController()).isTrue();
+                        });
+        var spec = httpRouteSpec(route);
+        assertThat(spec.path("parentRefs")).hasSize(1);
+        assertThat(spec.at("/parentRefs/0/group").asText()).isEqualTo(GATEWAY_GROUP);
+        assertThat(spec.at("/parentRefs/0/kind").asText()).isEqualTo("Gateway");
+        assertThat(spec.at("/parentRefs/0/name").asText()).isEqualTo(GATEWAY_NAME);
+        assertThat(spec.at("/parentRefs/0/namespace").asText()).isEqualTo(GATEWAY_NAMESPACE);
+        assertThat(spec.at("/parentRefs/0/sectionName").asText()).isEqualTo(GATEWAY_LISTENER);
+        assertThat(spec.path("hostnames"))
+                .extracting(JsonNode::asText)
+                .containsExactly(ROUTE_HOSTNAME);
+        assertThat(spec.at("/rules/0/backendRefs/0/port").asInt()).isEqualTo(ROUTE_REST_PORT);
+
+        var resourceVersion = route.getMetadata().getResourceVersion();
+        assertThat(resourceVersion).isNotBlank();
+        assertThat(reconcile(rs.deployment).updateControl.isNoUpdate()).isTrue();
+        var unchanged = getHttpRoute();
+        assertThat(unchanged.getMetadata().getResourceVersion()).isEqualTo(resourceVersion);
+        assertThat(httpRouteSpec(unchanged)).isEqualTo(spec);
+    }
+
+    @Test
+    void verifyHttpRoutePromotionWaitsForCurrentGatewayStatusAndRechecksBeforeDeletion()
+            throws Exception {
+        var rs = startHttpRouteTransition();
+        rs = reconcile(rs.deployment);
+        assertHttpRouteBackend(BLUE_CLUSTER_ID);
+
+        simulateSuccessfulJobStart(getFlinkDeploymentByName(GREEN_CLUSTER_ID));
+        rs = reconcile(rs.deployment);
+        var route = assertHttpRouteBackend(GREEN_CLUSTER_ID);
+        var generation = setMockRouteGeneration(route, 2L);
+        assertHttpRouteTransitionPending(rs);
+        assertThat(
+                        kubernetesClient
+                                .resource(rs.deployment)
+                                .get()
+                                .getStatus()
+                                .getHttpRouteReadyRevision())
+                .isNull();
+
+        setHttpRouteStatus(generation, GATEWAY_CONTROLLER, "other-listener", true);
+        rs = reconcile(rs.deployment);
+        assertHttpRouteTransitionPending(rs);
+
+        setHttpRouteStatus(generation, "example.com/other-controller", GATEWAY_LISTENER, true);
+        rs = reconcile(rs.deployment);
+        assertHttpRouteTransitionPending(rs);
+
+        setHttpRouteStatus(generation - 1, GATEWAY_CONTROLLER, GATEWAY_LISTENER, true);
+        rs = reconcile(rs.deployment);
+        assertHttpRouteTransitionPending(rs);
+
+        setHttpRouteStatus(generation, GATEWAY_CONTROLLER, GATEWAY_LISTENER, false);
+        rs = reconcile(rs.deployment);
+        assertHttpRouteTransitionPending(rs);
+        assertThat(
+                        kubernetesClient
+                                .resource(rs.deployment)
+                                .get()
+                                .getStatus()
+                                .getHttpRouteReadyRevision())
+                .isNull();
+
+        setHttpRouteStatus(generation, GATEWAY_CONTROLLER, GATEWAY_LISTENER, true);
+        rs = reconcile(rs.deployment);
+        assertThat(instantStrToMillis(rs.reconciledStatus.getDeploymentReadyTimestamp()))
+                .isPositive();
+        assertThat(getFlinkDeployments()).hasSize(2);
+        assertThat(reconcile(rs.deployment).updateControl.getScheduleDelay()).isPresent();
+        assertThat(getFlinkDeployments()).hasSize(2);
+
+        rs.reconciledStatus.setDeploymentReadyTimestamp(Instant.EPOCH.plusSeconds(1).toString());
+        setHttpRouteStatus(generation, GATEWAY_CONTROLLER, GATEWAY_LISTENER, false);
+        rs = reconcile(rs.deployment);
+        assertHttpRouteTransitionPending(reconcile(kubernetesClient.resource(rs.deployment).get()));
+
+        setHttpRouteStatus(generation, GATEWAY_CONTROLLER, GATEWAY_LISTENER, true);
+        rs = reconcile(kubernetesClient.resource(rs.deployment).get());
+        assertThat(instantStrToMillis(rs.reconciledStatus.getDeploymentReadyTimestamp()))
+                .isPositive();
+        assertThat(getFlinkDeployments()).hasSize(2);
+        rs.reconciledStatus.setDeploymentReadyTimestamp(Instant.EPOCH.plusSeconds(1).toString());
+        rs = reconcile(rs.deployment);
+        assertThat(rs.reconciledStatus.getBlueGreenState())
+                .isEqualTo(FlinkBlueGreenDeploymentState.ACTIVE_GREEN);
+        assertThat(getFlinkDeployments())
+                .extracting(d -> d.getMetadata().getName())
+                .containsExactly(GREEN_CLUSTER_ID);
+        assertHttpRouteBackend(GREEN_CLUSTER_ID);
+    }
+
+    @Test
+    void verifyHttpRouteReconcileReplaysAfterRouteWriteBeforeStatus() throws Exception {
+        var rs = startHttpRouteTransition();
+        simulateSuccessfulJobStart(getFlinkDeploymentByName(GREEN_CLUSTER_ID));
+
+        var deployment = rs.deployment;
+        crashBeforeParentStatusWrite(
+                deployment,
+                resource ->
+                        httpRouteSpec(getHttpRoute())
+                                .at("/rules/0/backendRefs/0/name")
+                                .asText()
+                                .equals(GREEN_CLUSTER_ID + REST_SVC_NAME_SUFFIX));
+        var writtenRoute = assertHttpRouteBackend(GREEN_CLUSTER_ID);
+        var writtenVersion = writtenRoute.getMetadata().getResourceVersion();
+
+        testController = new TestingFlinkBlueGreenDeploymentController(configManager, flinkService);
+        rs = reconcile(kubernetesClient.resource(deployment).get());
+
+        assertHttpRouteTransitionPending(rs);
+        var recoveredRoute = assertHttpRouteBackend(GREEN_CLUSTER_ID);
+        assertThat(recoveredRoute.getMetadata().getResourceVersion()).isEqualTo(writtenVersion);
+        assertThat(httpRouteSpec(recoveredRoute)).isEqualTo(httpRouteSpec(writtenRoute));
+
+        simulateJobFailure(getFlinkDeploymentByName(GREEN_CLUSTER_ID));
+        rs.reconciledStatus.setAbortTimestamp(Instant.EPOCH.plusSeconds(1).toString());
+        rs = reconcile(rs.deployment);
+        assertHttpRouteTransitionPending(rs);
+        assertHttpRouteBackend(BLUE_CLUSTER_ID);
+        assertThat(getFlinkDeploymentByName(GREEN_CLUSTER_ID).getSpec().getJob().getState())
+                .isEqualTo(JobState.RUNNING);
+    }
+
+    @Test
+    void verifyHttpRouteRollbackDrainsBeforeFailedChildIsSuspended() throws Exception {
+        var rs = startHttpRouteTransition();
+        simulateSuccessfulJobStart(getFlinkDeploymentByName(GREEN_CLUSTER_ID));
+        rs = reconcile(rs.deployment);
+
+        var promotedGeneration =
+                setMockRouteGeneration(assertHttpRouteBackend(GREEN_CLUSTER_ID), 2L);
+        setHttpRouteStatus(promotedGeneration, GATEWAY_CONTROLLER, GATEWAY_LISTENER, true);
+        rs = reconcile(rs.deployment);
+        simulateJobFailure(getFlinkDeploymentByName(GREEN_CLUSTER_ID));
+        rs.reconciledStatus.setAbortTimestamp(Instant.EPOCH.plusSeconds(1).toString());
+        rs = reconcile(rs.deployment);
+
+        var restoredGeneration =
+                setMockRouteGeneration(assertHttpRouteBackend(BLUE_CLUSTER_ID), 3L);
+        setHttpRouteStatus(promotedGeneration, GATEWAY_CONTROLLER, GATEWAY_LISTENER, true);
+        rs = reconcile(rs.deployment);
+        assertThat(rs.reconciledStatus.getBlueGreenState())
+                .isEqualTo(FlinkBlueGreenDeploymentState.TRANSITIONING_TO_GREEN);
+        assertThat(getFlinkDeploymentByName(GREEN_CLUSTER_ID).getSpec().getJob().getState())
+                .isEqualTo(JobState.RUNNING);
+
+        setHttpRouteStatus(restoredGeneration, GATEWAY_CONTROLLER, GATEWAY_LISTENER, true);
+        rs = reconcile(rs.deployment);
+        var draining = kubernetesClient.resource(rs.deployment).get();
+        assertThat(draining.getStatus().getBlueGreenState())
+                .isEqualTo(FlinkBlueGreenDeploymentState.TRANSITIONING_TO_GREEN);
+        assertThat(instantStrToMillis(draining.getStatus().getDeploymentReadyTimestamp()))
+                .isPositive();
+        assertThat(getFlinkDeploymentByName(GREEN_CLUSTER_ID).getSpec().getJob().getState())
+                .isEqualTo(JobState.RUNNING);
+
+        draining.getStatus().setDeploymentReadyTimestamp(Instant.EPOCH.plusSeconds(1).toString());
+        setHttpRouteStatus(restoredGeneration, GATEWAY_CONTROLLER, GATEWAY_LISTENER, false);
+        rs = reconcile(draining);
+        assertThat(getFlinkDeploymentByName(GREEN_CLUSTER_ID).getSpec().getJob().getState())
+                .isEqualTo(JobState.RUNNING);
+        assertHttpRouteBackend(BLUE_CLUSTER_ID);
+
+        setHttpRouteStatus(restoredGeneration, GATEWAY_CONTROLLER, GATEWAY_LISTENER, true);
+        rs = reconcile(kubernetesClient.resource(rs.deployment).get());
+        draining = kubernetesClient.resource(rs.deployment).get();
+        assertThat(draining.getStatus().getBlueGreenState())
+                .isEqualTo(FlinkBlueGreenDeploymentState.TRANSITIONING_TO_GREEN);
+        assertThat(instantStrToMillis(draining.getStatus().getDeploymentReadyTimestamp()))
+                .isPositive();
+        draining.getStatus().setDeploymentReadyTimestamp(Instant.EPOCH.plusSeconds(1).toString());
+        rs = reconcile(draining);
+        assertThat(rs.reconciledStatus.getBlueGreenState())
+                .isEqualTo(FlinkBlueGreenDeploymentState.ACTIVE_BLUE);
+        assertThat(getFlinkDeploymentByName(GREEN_CLUSTER_ID).getSpec().getJob().getState())
+                .isEqualTo(JobState.SUSPENDED);
+        assertThat(getFlinkDeploymentByName(BLUE_CLUSTER_ID).getSpec().getJob().getState())
+                .isEqualTo(JobState.RUNNING);
+        assertHttpRouteBackend(BLUE_CLUSTER_ID);
+    }
+
+    @Test
+    void verifyHttpRouteAbortReplaysWhenFailedChildSuspendedBeforeParentStatusWrite()
+            throws Exception {
+        var rs = startHttpRouteTransition();
+        var generation = setMockRouteGeneration(assertHttpRouteBackend(BLUE_CLUSTER_ID), 1L);
+        setHttpRouteStatus(generation, GATEWAY_CONTROLLER, GATEWAY_LISTENER, true);
+        rs.reconciledStatus.setAbortTimestamp(Instant.EPOCH.plusSeconds(1).toString());
+        var deployment = kubernetesClient.resource(rs.deployment).updateStatus();
+
+        crashBeforeParentStatusWrite(
+                deployment,
+                resource ->
+                        getFlinkDeploymentByName(GREEN_CLUSTER_ID).getSpec().getJob().getState()
+                                == JobState.SUSPENDED);
+        simulateSuccessfulSuspend(getFlinkDeploymentByName(GREEN_CLUSTER_ID));
+        var persisted = kubernetesClient.resource(deployment).get();
+        assertThat(persisted.getStatus().getBlueGreenState())
+                .isEqualTo(FlinkBlueGreenDeploymentState.TRANSITIONING_TO_GREEN);
+
+        testController = new TestingFlinkBlueGreenDeploymentController(configManager, flinkService);
+        rs = reconcile(persisted);
+        assertThat(rs.reconciledStatus.getBlueGreenState())
+                .isEqualTo(FlinkBlueGreenDeploymentState.ACTIVE_BLUE);
+        assertThat(rs.reconciledStatus.getJobStatus().getState()).isEqualTo(JobStatus.FAILING);
+        assertHttpRouteBackend(BLUE_CLUSTER_ID);
+
+        reconcile(rs.deployment);
+        assertHttpRouteBackend(BLUE_CLUSTER_ID);
+    }
+
+    private void crashBeforeParentStatusWrite(
+            FlinkBlueGreenDeployment deployment,
+            Predicate<FlinkBlueGreenDeployment> sideEffectObserved) {
+        var crashingController =
+                new FlinkBlueGreenDeploymentController(
+                        testController.getContextFactory(),
+                        configManager,
+                        new StatusRecorder<>(new MetricManager<>(), (resource, status) -> {}) {
+                            @Override
+                            public void patchAndCacheStatus(
+                                    FlinkBlueGreenDeployment resource, KubernetesClient client) {
+                                if (sideEffectObserved.test(resource)) {
+                                    throw new IllegalStateException(
+                                            "Simulated stop before status write");
+                                }
+                                super.patchAndCacheStatus(resource, client);
+                            }
+                        });
+        assertThatIllegalStateException()
+                .isThrownBy(() -> crashingController.reconcile(deployment, context))
+                .withMessage("Simulated stop before status write");
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void verifyHttpRoutePromotionReplaysAfterSourceDeleteBeforeParentStatusWrite(
+            boolean sourceTerminating) throws Exception {
+        var rs = startHttpRouteTransition();
+        simulateSuccessfulJobStart(getFlinkDeploymentByName(GREEN_CLUSTER_ID));
+        rs = reconcile(rs.deployment);
+        var generation = setMockRouteGeneration(assertHttpRouteBackend(GREEN_CLUSTER_ID), 2L);
+        setHttpRouteStatus(generation, GATEWAY_CONTROLLER, GATEWAY_LISTENER, true);
+        rs = reconcile(kubernetesClient.resource(rs.deployment).get());
+        assertThat(instantStrToMillis(rs.reconciledStatus.getDeploymentReadyTimestamp()))
+                .isPositive();
+
+        rs.reconciledStatus.setDeploymentReadyTimestamp(Instant.EPOCH.plusSeconds(1).toString());
+        rs.reconciledStatus.setAbortTimestamp(Instant.EPOCH.plusSeconds(1).toString());
+        var deployment = kubernetesClient.resource(rs.deployment).updateStatus();
+
+        if (sourceTerminating) {
+            // Return a successful DELETE while the source remains visible during finalization.
+            mockServer
+                    .expect()
+                    .delete()
+                    .withPath(
+                            "/apis/flink.apache.org/v1beta1/namespaces/"
+                                    + TEST_NAMESPACE
+                                    + "/flinkdeployments/"
+                                    + BLUE_CLUSTER_ID)
+                    .andReturn(
+                            HttpURLConnection.HTTP_OK,
+                            new StatusBuilder()
+                                    .withStatus("Success")
+                                    .withDetails(
+                                            new StatusDetailsBuilder()
+                                                    .withKind("FlinkDeployment")
+                                                    .withName(BLUE_CLUSTER_ID)
+                                                    .build())
+                                    .build())
+                    .once();
+        }
+        crashBeforeParentStatusWrite(
+                deployment,
+                resource ->
+                        resource.getStatus().getBlueGreenState()
+                                == FlinkBlueGreenDeploymentState.ACTIVE_GREEN);
+        if (sourceTerminating) {
+            var blue = getFlinkDeploymentByName(BLUE_CLUSTER_ID);
+            blue.getMetadata().setDeletionTimestamp(Instant.now().toString());
+            kubernetesClient.resource(blue).update();
+        } else {
+            assertThat(getFlinkDeployments())
+                    .extracting(d -> d.getMetadata().getName())
+                    .containsExactly(GREEN_CLUSTER_ID);
+        }
+        assertHttpRouteBackend(GREEN_CLUSTER_ID);
+        simulateJobFailure(getFlinkDeploymentByName(GREEN_CLUSTER_ID));
+        var persisted = kubernetesClient.resource(deployment).get();
+        assertThat(persisted.getStatus().getBlueGreenState())
+                .isEqualTo(FlinkBlueGreenDeploymentState.TRANSITIONING_TO_GREEN);
+
+        testController = new TestingFlinkBlueGreenDeploymentController(configManager, flinkService);
+        rs = reconcile(persisted);
+        assertHttpRouteBackend(GREEN_CLUSTER_ID);
+        assertThat(getFlinkDeploymentByName(GREEN_CLUSTER_ID).getSpec().getJob().getState())
+                .isEqualTo(JobState.RUNNING);
+        assertThat(rs.reconciledStatus.getBlueGreenState())
+                .isEqualTo(FlinkBlueGreenDeploymentState.ACTIVE_GREEN);
+        reconcile(rs.deployment);
+        assertHttpRouteBackend(GREEN_CLUSTER_ID);
+    }
+
+    @Test
+    void verifyHttpRouteNeverSelectsRetainedChildDuringInPlaceSuspendAndResume() throws Exception {
+        var rs = startHttpRouteTransition();
+        var generation = setMockRouteGeneration(assertHttpRouteBackend(BLUE_CLUSTER_ID), 1L);
+        setHttpRouteStatus(generation, GATEWAY_CONTROLLER, GATEWAY_LISTENER, true);
+        rs.reconciledStatus.setAbortTimestamp(Instant.EPOCH.plusSeconds(1).toString());
+        rs = reconcile(rs.deployment);
+        assertThat(rs.reconciledStatus.getBlueGreenState())
+                .isEqualTo(FlinkBlueGreenDeploymentState.ACTIVE_BLUE);
+        var retained = getFlinkDeploymentByName(GREEN_CLUSTER_ID);
+        assertThat(retained.getSpec().getJob().getState()).isEqualTo(JobState.SUSPENDED);
+        simulateSuccessfulSuspend(retained);
+
+        // The active Service can be unavailable while Blue is suspended.
+        setHttpRouteStatus(generation, GATEWAY_CONTROLLER, GATEWAY_LISTENER, false);
+        var existingRoute = assertHttpRouteBackend(BLUE_CLUSTER_ID);
+        var version = existingRoute.getMetadata().getResourceVersion();
+        rs = changeActiveJobState(rs.deployment, JobState.SUSPENDED);
+        assertHttpRouteBackend(BLUE_CLUSTER_ID);
+        var blue = getFlinkDeploymentByName(BLUE_CLUSTER_ID);
+        assertThat(blue.getSpec().getJob().getState()).isEqualTo(JobState.SUSPENDED);
+        simulateSuccessfulSuspend(blue);
+
+        rs = reconcile(rs.deployment);
+        assertThat(assertHttpRouteBackend(BLUE_CLUSTER_ID).getMetadata().getResourceVersion())
+                .isEqualTo(version);
+        assertThat(rs.reconciledStatus.getBlueGreenState())
+                .isEqualTo(FlinkBlueGreenDeploymentState.ACTIVE_BLUE);
+        assertThat(rs.reconciledStatus.getJobStatus().getState()).isEqualTo(JobStatus.SUSPENDED);
+
+        rs = changeActiveJobState(rs.deployment, JobState.RUNNING);
+        assertHttpRouteBackend(BLUE_CLUSTER_ID);
+        rs = reconcile(rs.deployment);
+        assertHttpRouteBackend(BLUE_CLUSTER_ID);
+        simulateSuccessfulJobStart(getFlinkDeploymentByName(BLUE_CLUSTER_ID));
+
+        rs = reconcile(rs.deployment);
+        assertThat(rs.reconciledStatus.getBlueGreenState())
+                .isEqualTo(FlinkBlueGreenDeploymentState.ACTIVE_BLUE);
+        assertThat(rs.reconciledStatus.getJobStatus().getState()).isEqualTo(JobStatus.RUNNING);
+        assertThat(assertHttpRouteBackend(BLUE_CLUSTER_ID).getMetadata().getResourceVersion())
+                .isEqualTo(version);
+        assertThat(getFlinkDeploymentByName(GREEN_CLUSTER_ID).getSpec().getJob().getState())
+                .isEqualTo(JobState.SUSPENDED);
+    }
+
+    private TestingFlinkBlueGreenDeploymentController.BlueGreenReconciliationResult
+            changeActiveJobState(FlinkBlueGreenDeployment deployment, JobState state)
+                    throws Exception {
+        deployment.getSpec().getTemplate().getSpec().getJob().setState(state);
+        kubernetesClient.resource(deployment).createOrReplace();
+        return reconcile(deployment);
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {HttpURLConnection.HTTP_FORBIDDEN, HttpURLConnection.HTTP_NOT_FOUND})
+    void verifyHttpRouteWriteFailureCanBeRetried(int code) throws Exception {
+        var rs = initialPhaseBasicDeployment(buildHttpRouteDeployment(), true);
+        simulateSubmitAndSuccessfulJobStart(getFlinkDeploymentByName(BLUE_CLUSTER_ID));
+        var deployment = rs.deployment;
+
+        mockServer
+                .expect()
+                .post()
+                .withPath(
+                        "/apis/"
+                                + GATEWAY_GROUP
+                                + "/v1/namespaces/"
+                                + TEST_NAMESPACE
+                                + "/httproutes")
+                .andReturn(code, new StatusBuilder().withCode(code).build())
+                .once();
+
+        assertThatExceptionOfType(KubernetesClientException.class)
+                .isThrownBy(() -> reconcile(deployment))
+                .satisfies(error -> assertThat(error.getCode()).isEqualTo(code));
+        assertThat(getHttpRoute()).isNull();
+        assertThat(getFlinkDeployments())
+                .extracting(d -> d.getMetadata().getName())
+                .containsExactly(BLUE_CLUSTER_ID);
+
+        rs = reconcile(deployment);
+        assertThat(rs.reconciledStatus.getBlueGreenState())
+                .isEqualTo(FlinkBlueGreenDeploymentState.ACTIVE_BLUE);
+        assertHttpRouteBackend(BLUE_CLUSTER_ID);
+    }
+
+    @Test
+    void verifyHttpRouteOptOutRemovesOwnedRouteAndPreservesForeignRoute() throws Exception {
+        var rs = initialPhaseBasicDeployment(buildHttpRouteDeployment(), true);
+        simulateSubmitAndSuccessfulJobStart(getFlinkDeploymentByName(BLUE_CLUSTER_ID));
+        rs = reconcile(rs.deployment);
+        assertHttpRouteBackend(BLUE_CLUSTER_ID);
+
+        var deployment = rs.deployment;
+        var routeSpec = deployment.getSpec().getHttpRoute();
+        deployment.getSpec().setHttpRoute(null);
+        rs = reconcile(deployment);
+        assertThat(getHttpRoute()).isNull();
+        assertThat(getFlinkDeployments()).hasSize(1);
+
+        deployment = rs.deployment;
+        routeSpec.setGatewayNamespace(null);
+        routeSpec.setSectionName(null);
+        routeSpec.setHostnames(null);
+        deployment.getSpec().setHttpRoute(routeSpec);
+        rs = reconcile(deployment);
+        assertThat(getFlinkDeployments()).hasSize(1);
+        var ownedRoute = assertHttpRouteBackend(BLUE_CLUSTER_ID);
+        var parentRef = httpRouteSpec(ownedRoute).at("/parentRefs/0");
+        assertThat(parentRef.path("namespace").asText(TEST_NAMESPACE)).isEqualTo(TEST_NAMESPACE);
+        assertThat(parentRef.hasNonNull("sectionName")).isFalse();
+        assertThat(httpRouteSpec(ownedRoute).path("hostnames").isEmpty()).isTrue();
+        kubernetesClient.resource(ownedRoute).delete();
+
+        var foreignRoute =
+                new GenericKubernetesResourceBuilder()
+                        .withApiVersion(GATEWAY_GROUP + "/v1")
+                        .withKind("HTTPRoute")
+                        .withNewMetadata()
+                        .withName(TEST_DEPLOYMENT_NAME)
+                        .withNamespace(TEST_NAMESPACE)
+                        .withOwnerReferences(
+                                new OwnerReferenceBuilder()
+                                        .withApiVersion(deployment.getApiVersion())
+                                        .withKind(deployment.getKind())
+                                        .withName(TEST_DEPLOYMENT_NAME)
+                                        .withUid(UUID.randomUUID().toString())
+                                        .withController(true)
+                                        .build())
+                        .endMetadata()
+                        .build();
+        var created = kubernetesClient.resource(foreignRoute).create();
+        deployment = rs.deployment;
+        deployment.getSpec().setHttpRoute(routeSpec);
+        var optedIn = deployment;
+
+        assertThatIllegalStateException().isThrownBy(() -> reconcile(optedIn));
+        assertThat(getHttpRoute().getMetadata().getResourceVersion())
+                .isEqualTo(created.getMetadata().getResourceVersion());
+
+        deployment.getSpec().setHttpRoute(null);
+        reconcile(deployment);
+        assertThat(getHttpRoute().getMetadata().getResourceVersion())
+                .isEqualTo(created.getMetadata().getResourceVersion());
+    }
+
+    private FlinkBlueGreenDeployment buildHttpRouteDeployment() {
+        var deployment =
+                buildSessionCluster(
+                        TEST_DEPLOYMENT_NAME,
+                        TEST_NAMESPACE,
+                        FlinkVersion.v1_20,
+                        null,
+                        UpgradeMode.STATELESS);
+        var routeSpec = new HttpRouteSpec();
+        routeSpec.setGatewayName(GATEWAY_NAME);
+        routeSpec.setGatewayNamespace(GATEWAY_NAMESPACE);
+        routeSpec.setSectionName(GATEWAY_LISTENER);
+        routeSpec.setControllerName(GATEWAY_CONTROLLER);
+        routeSpec.setHostnames(List.of(ROUTE_HOSTNAME));
+        deployment.getSpec().setHttpRoute(routeSpec);
+        deployment.getSpec().getConfiguration().put(BLUEGREEN_ABORT_GRACE_PERIOD.key(), "60000");
+        return deployment;
+    }
+
+    private TestingFlinkBlueGreenDeploymentController.BlueGreenReconciliationResult
+            startHttpRouteTransition() throws Exception {
+        var deployment = buildHttpRouteDeployment();
+        var rs = executeBasicDeployment(FlinkVersion.v1_20, deployment, false, null);
+        assertHttpRouteBackend(BLUE_CLUSTER_ID);
+        simulateChangeInSpec(rs.deployment, "green", 60_000, null);
+        rs = reconcile(rs.deployment);
+        assertHttpRouteTransitionPending(rs);
+        return rs;
+    }
+
+    private void assertHttpRouteTransitionPending(
+            TestingFlinkBlueGreenDeploymentController.BlueGreenReconciliationResult rs) {
+        assertThat(rs.reconciledStatus.getBlueGreenState())
+                .isEqualTo(FlinkBlueGreenDeploymentState.TRANSITIONING_TO_GREEN);
+        assertThat(instantStrToMillis(rs.reconciledStatus.getDeploymentReadyTimestamp())).isZero();
+        assertThat(getFlinkDeployments()).hasSize(2);
+    }
+
+    private GenericKubernetesResource getHttpRoute() {
+        return kubernetesClient
+                .genericKubernetesResources(HTTP_ROUTE)
+                .inNamespace(TEST_NAMESPACE)
+                .withName(TEST_DEPLOYMENT_NAME)
+                .get();
+    }
+
+    private GenericKubernetesResource assertHttpRouteBackend(String clusterId) {
+        var route = getHttpRoute();
+        assertThat(route).isNotNull();
+        var spec = httpRouteSpec(route);
+        assertThat(spec.path("rules")).hasSize(1);
+        assertThat(spec.at("/rules/0/backendRefs")).hasSize(1);
+        assertThat(spec.at("/rules/0/backendRefs/0/name").asText())
+                .isEqualTo(clusterId + REST_SVC_NAME_SUFFIX);
+        return route;
+    }
+
+    private JsonNode httpRouteSpec(GenericKubernetesResource route) {
+        return OBJECT_MAPPER.valueToTree(route.getAdditionalProperties().get("spec"));
+    }
+
+    private long setMockRouteGeneration(GenericKubernetesResource route, long generation) {
+        // Keep the generation explicit when publishing synthetic Gateway status.
+        route.getMetadata().setGeneration(generation);
+        return kubernetesClient.resource(route).update().getMetadata().getGeneration();
+    }
+
+    private void setHttpRouteStatus(
+            long generation, String controllerName, String sectionName, boolean resolvedRefs) {
+        var route = getHttpRoute();
+        route.setAdditionalProperty(
+                "status",
+                Map.of(
+                        "parents",
+                        List.of(
+                                Map.of(
+                                        "parentRef",
+                                        Map.of(
+                                                "group", GATEWAY_GROUP,
+                                                "kind", "Gateway",
+                                                "name", GATEWAY_NAME,
+                                                "namespace", GATEWAY_NAMESPACE,
+                                                "sectionName", sectionName),
+                                        "controllerName",
+                                        controllerName,
+                                        "conditions",
+                                        List.of(
+                                                Map.of(
+                                                        "type", "Accepted",
+                                                        "status", "True",
+                                                        "observedGeneration", generation),
+                                                Map.of(
+                                                        "type",
+                                                        "ResolvedRefs",
+                                                        "status",
+                                                        resolvedRefs ? "True" : "False",
+                                                        "observedGeneration",
+                                                        generation))))));
+        kubernetesClient.resource(route).updateStatus();
     }
 }
