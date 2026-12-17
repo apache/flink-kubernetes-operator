@@ -17,6 +17,7 @@
 
 package org.apache.flink.kubernetes.operator.controller.bluegreen;
 
+import org.apache.flink.annotation.VisibleForTesting;
 import org.apache.flink.api.common.JobStatus;
 import org.apache.flink.kubernetes.operator.api.FlinkBlueGreenDeployment;
 import org.apache.flink.kubernetes.operator.api.FlinkDeployment;
@@ -31,8 +32,12 @@ import org.apache.flink.kubernetes.operator.api.status.SnapshotTriggerType;
 import org.apache.flink.kubernetes.operator.config.KubernetesOperatorConfigOptions;
 import org.apache.flink.kubernetes.operator.controller.FlinkBlueGreenDeployments;
 import org.apache.flink.kubernetes.operator.controller.FlinkResourceContext;
+import org.apache.flink.kubernetes.operator.service.FlinkService;
+import org.apache.flink.kubernetes.operator.utils.EventRecorder;
+import org.apache.flink.kubernetes.operator.utils.EventUtils;
 import org.apache.flink.kubernetes.operator.utils.IngressUtils;
 import org.apache.flink.kubernetes.operator.utils.bluegreen.BlueGreenUtils;
+import org.apache.flink.runtime.jobgraph.JobVertexID;
 import org.apache.flink.util.Preconditions;
 
 import io.fabric8.kubernetes.api.model.ObjectMeta;
@@ -45,19 +50,28 @@ import org.slf4j.LoggerFactory;
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 
+import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
+import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.stream.Collectors;
 
 import static org.apache.flink.kubernetes.operator.controller.bluegreen.BlueGreenKubernetesService.deleteFlinkDeployment;
 import static org.apache.flink.kubernetes.operator.controller.bluegreen.BlueGreenKubernetesService.deployCluster;
 import static org.apache.flink.kubernetes.operator.controller.bluegreen.BlueGreenKubernetesService.isFlinkDeploymentReady;
 import static org.apache.flink.kubernetes.operator.controller.bluegreen.BlueGreenKubernetesService.suspendFlinkDeployment;
 import static org.apache.flink.kubernetes.operator.utils.bluegreen.BlueGreenUtils.fetchSavepointInfo;
+import static org.apache.flink.kubernetes.operator.utils.bluegreen.BlueGreenUtils.getCutoverDrainConfirmationWindow;
+import static org.apache.flink.kubernetes.operator.utils.bluegreen.BlueGreenUtils.getCutoverDrainTimeout;
 import static org.apache.flink.kubernetes.operator.utils.bluegreen.BlueGreenUtils.getReconciliationReschedInterval;
 import static org.apache.flink.kubernetes.operator.utils.bluegreen.BlueGreenUtils.getSpecDiff;
 import static org.apache.flink.kubernetes.operator.utils.bluegreen.BlueGreenUtils.hasSpecChanged;
 import static org.apache.flink.kubernetes.operator.utils.bluegreen.BlueGreenUtils.instantStrToMillis;
 import static org.apache.flink.kubernetes.operator.utils.bluegreen.BlueGreenUtils.isSavepointRequired;
+import static org.apache.flink.kubernetes.operator.utils.bluegreen.BlueGreenUtils.isWaitForSourceDrainEnabled;
 import static org.apache.flink.kubernetes.operator.utils.bluegreen.BlueGreenUtils.millisToInstantStr;
 import static org.apache.flink.kubernetes.operator.utils.bluegreen.BlueGreenUtils.prepareFlinkDeployment;
 import static org.apache.flink.kubernetes.operator.utils.bluegreen.BlueGreenUtils.setLastReconciledSpec;
@@ -68,6 +82,48 @@ public class BlueGreenDeploymentService {
 
     private static final Logger LOG = LoggerFactory.getLogger(BlueGreenDeploymentService.class);
     private static final long RETRY_DELAY_MS = 500;
+    private static final Duration CUTOVER_EVENT_INTERVAL = Duration.ofMinutes(1);
+
+    // Every time comparison in this class goes through this clock so tests can drive the
+    // deletion delay, the confirmation window and the drain deadline deterministically
+    // instead of sleeping against the wall clock.
+    private Clock clock = Clock.systemUTC();
+
+    @VisibleForTesting
+    public void setClock(Clock clock) {
+        this.clock = clock;
+    }
+
+    /**
+     * Per-resource start of the current run of zero-backlog readings, keyed to the job incarnation
+     * that produced them. Operator-local by design: losing it on an operator restart only means the
+     * window is measured again - a longer hold, never a wrong cutover.
+     */
+    private final Map<String, DrainConfirmation> drainConfirmations = new ConcurrentHashMap<>();
+
+    private static String confirmationKey(BlueGreenContext context) {
+        return context.getBgDeployment().getMetadata().getNamespace()
+                + "/"
+                + context.getDeploymentName();
+    }
+
+    private static final class DrainConfirmation {
+        final long jobRunningTimestamp;
+        final long sourcesEpoch;
+        final Set<JobVertexID> reportingSources;
+        final long firstZeroTimestamp;
+
+        DrainConfirmation(
+                long jobRunningTimestamp,
+                long sourcesEpoch,
+                Set<JobVertexID> reportingSources,
+                long firstZeroTimestamp) {
+            this.jobRunningTimestamp = jobRunningTimestamp;
+            this.sourcesEpoch = sourcesEpoch;
+            this.reportingSources = reportingSources;
+            this.firstZeroTimestamp = firstZeroTimestamp;
+        }
+    }
 
     // ==================== Deployment Initiation Methods ====================
 
@@ -116,6 +172,25 @@ public class BlueGreenDeploymentService {
             BlueGreenContext context, BlueGreenDeploymentType currentBlueGreenDeploymentType) {
 
         BlueGreenDiffType specDiff = getSpecDiff(context);
+
+        if (specDiff == BlueGreenDiffType.IGNORE
+                && context.getDeploymentStatus().getSavepointTriggerId() != null) {
+            // The savepoint trigger id is a baton: SAVEPOINTING stores it and returns to ACTIVE,
+            // where the still-unreconciled spec diff re-enters this method and consumes it. If the
+            // spec reverted in between (an external controller undoing the change), the diff reads
+            // IGNORE, the baton is never consumed and it outlives the JobManager's completed
+            // operation cache - so the next real transition, possibly days later, fetches a
+            // trigger the JobManager no longer knows and fails before it starts. No pending diff
+            // means any stored trigger id is stale: drop it with the other transition markers.
+            LOG.info(
+                    "Clearing stale savepoint trigger id '{}' for '{}': the transition it belonged"
+                            + " to was reverted before the savepoint was consumed.",
+                    context.getDeploymentStatus().getSavepointTriggerId(),
+                    context.getDeploymentName());
+            resetTransitionMarkers(context.getDeploymentStatus());
+            return patchStatusUpdateControl(context, null, null, null)
+                    .rescheduleAfter(getReconciliationReschedInterval(context));
+        }
 
         if (specDiff != BlueGreenDiffType.IGNORE) {
             FlinkDeployment currentFlinkDeployment =
@@ -509,6 +584,7 @@ public class BlueGreenDeploymentService {
                 nextState);
 
         resetTransitionMarkers(context.getDeploymentStatus());
+        drainConfirmations.remove(confirmationKey(context));
 
         return patchStatusUpdateControl(context, nextState, JobStatus.SUSPENDED, null)
                 .rescheduleAfter(0);
@@ -530,6 +606,17 @@ public class BlueGreenDeploymentService {
 
             if (diffType != BlueGreenDiffType.IGNORE) {
                 setLastReconciledSpec(context);
+                // A re-spec mid-transition replaces the candidate, so the markers scoping the
+                // current attempt describe a deployment that is about to stop existing. Left in
+                // place, the rebuilt candidate is judged against the previous candidate's clocks:
+                // the readiness stamp guards on zero and is never re-taken, so the new
+                // deployment's drain deadline starts at the OLD readiness and it gets whatever
+                // budget its predecessor left behind (observed live: aborted with 898k records
+                // pending and 17 minutes of honest budget remaining). Reset exactly as every
+                // other attempt boundary does; initiateDeployment re-arms the abort grace period
+                // for the new attempt right after.
+                resetTransitionMarkers(context.getDeploymentStatus());
+                drainConfirmations.remove(confirmationKey(context));
                 var oppositeDeploymentType =
                         context.getOppositeDeploymentType(currentBlueGreenDeploymentType);
                 LOG.info(
@@ -586,7 +673,7 @@ public class BlueGreenDeploymentService {
         var deploymentStatus = context.getDeploymentStatus();
 
         if (currentDeployment == null) {
-            deploymentStatus.setDeploymentReadyTimestamp(Instant.now().toString());
+            deploymentStatus.setDeploymentReadyTimestamp(Instant.now(clock).toString());
             return finalizeBlueGreenDeployment(context, nextState);
         }
 
@@ -600,24 +687,250 @@ public class BlueGreenDeploymentService {
                     nextDeployment.getMetadata().getName(),
                     deploymentDeletionDelayMs / 1000);
 
-            deploymentStatus.setDeploymentReadyTimestamp(Instant.now().toString());
+            deploymentStatus.setDeploymentReadyTimestamp(Instant.now(clock).toString());
             return patchStatusUpdateControl(context, null, null, null)
                     .rescheduleAfter(deploymentDeletionDelayMs);
         }
 
         long deletionTimestamp = deploymentReadyTimestamp + deploymentDeletionDelayMs;
 
-        if (deletionTimestamp < System.currentTimeMillis()) {
+        if (deletionTimestamp < clock.millis()) {
+            if (isWaitForSourceDrainEnabled(context)) {
+                return handleSourceDrain(
+                        context,
+                        currentDeployment,
+                        nextDeployment,
+                        nextState,
+                        deploymentReadyTimestamp);
+            }
             return deleteDeployment(currentDeployment, context, nextState);
         } else {
             return waitBeforeDeleting(currentDeployment, deletionTimestamp);
         }
     }
 
+    /**
+     * Keeps the previous deployment alive until the new deployment has drained its source backlog.
+     *
+     * <p>A deployment restored from the transition savepoint is ready while it still replays the
+     * records produced during its own startup. For event time pipelines with a bounded allowed
+     * lateness, deleting the previous deployment during that catch-up leaves those records without
+     * a producer, so the drain is a correctness condition rather than a freshness one.
+     *
+     * <p>If the backlog is not drained within the configured timeout the transition is aborted: the
+     * new deployment is suspended and the previous one stays active, consistent with how a
+     * deployment that never becomes ready is handled.
+     */
+    private UpdateControl<FlinkBlueGreenDeployment> handleSourceDrain(
+            BlueGreenContext context,
+            FlinkDeployment currentDeployment,
+            FlinkDeployment nextDeployment,
+            FlinkBlueGreenDeploymentState nextState,
+            long deploymentReadyTimestamp) {
+
+        String nextDeploymentName = nextDeployment.getMetadata().getName();
+        long reschedInterval = getReconciliationReschedInterval(context);
+        String notDrainedReason = null;
+        FlinkService.SourceBacklogSnapshot backlog = null;
+
+        try {
+            backlog = getSourcePendingRecords(context, nextDeployment);
+        } catch (Exception e) {
+            // Treat an unreachable job as not drained: the previous deployment keeps producing
+            // until the metric can be read again or the drain timeout aborts the transition.
+            LOG.warn(
+                    "Could not read pending records for FlinkDeployment '{}', will retry.",
+                    nextDeploymentName,
+                    e);
+            notDrainedReason = "the pending records metric could not be read";
+            // The window claims the backlog read as CONTINUOUSLY empty; a gap in which it could
+            // not be read at all breaks that claim, so the window starts over once reads resume.
+            drainConfirmations.remove(confirmationKey(context));
+        }
+
+        // A single reading is never evidence of a drain: sources initialise pendingRecords lazily
+        // and a restart wipes the gauge, so a lone zero - or silence - can be an artifact of the
+        // metric rather than of the backlog. The cutover requires the backlog to read as
+        // continuously empty for a confirmation window, measured from the first zero reading of
+        // the current incarnation of the job (same RUNNING timestamp, same source vertex start
+        // times) and the same set of reporting sources - never from wall time alone. A non-zero
+        // reading, silence, a restart or a change in who reports restarts the window. A job whose
+        // sources never report holds until the drain timeout aborts the transition: FLIP-33 marks
+        // the metric optional, so silence is a normal state and never evidence of a drain.
+        long confirmationWindow = getCutoverDrainConfirmationWindow(context);
+        String confirmationKey = confirmationKey(context);
+        long zeroConfirmedFor = 0;
+
+        if (notDrainedReason == null) {
+            if (backlog.getPendingRecords().isEmpty()) {
+                drainConfirmations.remove(confirmationKey);
+                notDrainedReason = "no source reports the pending records metric";
+            } else if (backlog.getPendingRecords().getAsLong() > 0) {
+                drainConfirmations.remove(confirmationKey);
+                notDrainedReason =
+                        String.format(
+                                "it has %d pending records",
+                                backlog.getPendingRecords().getAsLong());
+            } else if (backlog.getJobRunningTimestamp() == 0) {
+                // No RUNNING timestamp means the job details were taken while the job was not
+                // observably running (e.g. mid-restart) - a zero read then is a stale aggregate,
+                // not evidence, and it must not anchor or extend the window.
+                drainConfirmations.remove(confirmationKey);
+                notDrainedReason = "the job is not observably running";
+            } else {
+                long now = clock.millis();
+                DrainConfirmation previous = drainConfirmations.get(confirmationKey);
+                boolean sameIncarnation =
+                        previous != null
+                                && previous.jobRunningTimestamp == backlog.getJobRunningTimestamp()
+                                && previous.sourcesEpoch == backlog.getSourcesEpoch()
+                                && previous.reportingSources.equals(backlog.getReportingSources());
+                long firstZeroTimestamp = sameIncarnation ? previous.firstZeroTimestamp : now;
+                drainConfirmations.put(
+                        confirmationKey,
+                        new DrainConfirmation(
+                                backlog.getJobRunningTimestamp(),
+                                backlog.getSourcesEpoch(),
+                                backlog.getReportingSources(),
+                                firstZeroTimestamp));
+                zeroConfirmedFor = now - firstZeroTimestamp;
+                if (zeroConfirmedFor < confirmationWindow) {
+                    notDrainedReason =
+                            String.format(
+                                    "the empty backlog has been confirmed for %d of the required"
+                                            + " %d seconds",
+                                    zeroConfirmedFor / 1000, confirmationWindow / 1000);
+                }
+            }
+        }
+
+        long heldFor = clock.millis() - deploymentReadyTimestamp;
+        long drainDeadline = drainDeadline(context, deploymentReadyTimestamp);
+        boolean pastDeadline = drainDeadline < clock.millis();
+
+        // One audit record per evaluation, so the drain can be reconstructed from the operator log
+        // alone: a gate that decides when the previous deployment stops producing has to leave
+        // evidence of every observation it acted on, not only of the decisions that changed state.
+        // Verdict first, then the observation it was taken on, then the three clocks.
+        String backlogSummary;
+        FlinkService.SourceBacklogSnapshot observed = backlog;
+        if (observed == null) {
+            backlogSummary = "unknown (the metric could not be read)";
+        } else {
+            String reportingNames =
+                    observed.getReportingSources().stream()
+                            .map(id -> observed.getSourceNames().getOrDefault(id, id.toString()))
+                            .sorted()
+                            .collect(Collectors.joining(", "));
+            backlogSummary =
+                    (observed.getPendingRecords().isPresent()
+                                    ? observed.getPendingRecords().getAsLong() + " records"
+                                    : "unreported")
+                            + ", from "
+                            + observed.getReportingSources().size()
+                            + " of "
+                            + observed.getRunningSources()
+                            + " sources"
+                            + (reportingNames.isEmpty() ? "" : " (" + reportingNames + ")");
+        }
+        LOG.info(
+                "Cutover gate for '{}': verdict={}{} | backlog={} | window {}/{}s | held {}s"
+                        + " | deadline in {}s",
+                nextDeploymentName,
+                pastDeadline ? "ABORT" : (notDrainedReason == null ? "CUTOVER" : "HOLD"),
+                notDrainedReason == null ? "" : " (" + notDrainedReason + ")",
+                backlogSummary,
+                zeroConfirmedFor / 1000,
+                confirmationWindow / 1000,
+                heldFor / 1000,
+                Math.max(0, drainDeadline - clock.millis()) / 1000);
+
+        // The deadline is evaluated before the backlog, so an expired hold can only ever end in an
+        // abort. Checking it second made the timeout advisory: a zero arriving at expiry won it,
+        // and a lost status update re-opened the gate for the next reconcile to promote on. A
+        // drain that finishes microseconds after the deadline is failed deliberately - a deadline
+        // that a late reading can overrule is not a deadline.
+        if (pastDeadline) {
+            String aborted =
+                    String.format(
+                            "FlinkDeployment '%s' did not drain its source backlog within the drain"
+                                    + " timeout (%s), aborting the transition and keeping '%s'.",
+                            nextDeploymentName,
+                            notDrainedReason == null
+                                    ? "the deadline expired as it reported a drained backlog"
+                                    : notDrainedReason,
+                            currentDeployment.getMetadata().getName());
+            LOG.error(aborted);
+            emitCutoverEvent(context, EventRecorder.Type.Warning, "CutoverAborted", aborted);
+            return abortDeployment(context, nextDeployment, nextState, nextDeploymentName);
+        }
+
+        if (notDrainedReason == null) {
+            String drained =
+                    String.format(
+                            "FlinkDeployment '%s' drained its source backlog (0 pending, confirmed"
+                                    + " for %d s by %d of %d sources, held for %d s), proceeding"
+                                    + " with the cutover.",
+                            nextDeploymentName,
+                            zeroConfirmedFor / 1000,
+                            backlog.getReportingSources().size(),
+                            backlog.getRunningSources(),
+                            heldFor / 1000);
+            emitCutoverEvent(context, EventRecorder.Type.Normal, "CutoverDrained", drained);
+            return deleteDeployment(currentDeployment, context, nextState);
+        }
+
+        String held =
+                String.format(
+                        "Not cutting over to FlinkDeployment '%s' yet because %s; keeping '%s'"
+                                + " (held for %d s).",
+                        nextDeploymentName,
+                        notDrainedReason,
+                        currentDeployment.getMetadata().getName(),
+                        (clock.millis() - deploymentReadyTimestamp) / 1000);
+        emitCutoverEvent(context, EventRecorder.Type.Normal, "CutoverHeld", held);
+
+        return UpdateControl.<FlinkBlueGreenDeployment>noUpdate().rescheduleAfter(reschedInterval);
+    }
+
+    /**
+     * Surfaces a cutover decision as a Kubernetes event on the Blue/Green resource, so that a hold,
+     * a drain or an abort is visible through {@code kubectl describe} and any event-based tooling
+     * rather than only in the operator log. Repeats of the same message are collapsed over a short
+     * interval.
+     */
+    private void emitCutoverEvent(
+            BlueGreenContext context, EventRecorder.Type type, String reason, String message) {
+        try {
+            EventUtils.createOrUpdateEventWithInterval(
+                    context.getJosdkContext().getClient(),
+                    context.getBgDeployment(),
+                    type,
+                    reason,
+                    message,
+                    EventRecorder.Component.Operator,
+                    event -> {},
+                    reason,
+                    CUTOVER_EVENT_INTERVAL);
+        } catch (Exception e) {
+            // Visibility must never break the reconciliation it is reporting on
+            LOG.warn("Could not emit cutover event for '{}'", context.getDeploymentName(), e);
+        }
+    }
+
+    private FlinkService.SourceBacklogSnapshot getSourcePendingRecords(
+            BlueGreenContext context, FlinkDeployment deployment) throws Exception {
+        FlinkResourceContext<FlinkDeployment> ctx =
+                context.getCtxFactory().getResourceContext(deployment, context.getJosdkContext());
+        return ctx.getFlinkService()
+                .getSourcePendingRecords(
+                        ctx.getObserveConfig(), deployment.getStatus().getJobStatus().getJobId());
+    }
+
     private UpdateControl<FlinkBlueGreenDeployment> waitBeforeDeleting(
             FlinkDeployment currentDeployment, long deletionTimestamp) {
 
-        long delay = deletionTimestamp - System.currentTimeMillis();
+        long delay = deletionTimestamp - clock.millis();
         LOG.info(
                 "Awaiting deletion delay for FlinkDeployment '{}', rescheduling reconciliation in {} seconds.",
                 currentDeployment.getMetadata().getName(),
@@ -634,11 +947,13 @@ public class BlueGreenDeploymentService {
         boolean deleted = deleteFlinkDeployment(currentDeployment, context);
 
         if (!deleted) {
-            LOG.info("FlinkDeployment '{}' not deleted, will retry", currentDeployment);
+            LOG.info(
+                    "FlinkDeployment '{}' not deleted, will retry",
+                    currentDeployment.getMetadata().getName());
             return UpdateControl.<FlinkBlueGreenDeployment>noUpdate()
                     .rescheduleAfter(RETRY_DELAY_MS);
         } else {
-            LOG.info("FlinkDeployment '{}' deleted!", currentDeployment);
+            LOG.info("FlinkDeployment '{}' deleted!", currentDeployment.getMetadata().getName());
             return finalizeBlueGreenDeployment(context, nextState);
         }
     }
@@ -657,11 +972,41 @@ public class BlueGreenDeploymentService {
             throw new IllegalStateException("Unexpected abortTimestamp == 0");
         }
 
-        if (abortTimestamp < System.currentTimeMillis()) {
+        // The abort timestamp bounds phase one of a transition - becoming ready - and is
+        // armed once, at transition start. A deployment that has already been ready and is
+        // now holding for the drain gate is past that phase: its readiness can dip for
+        // seconds during an in-place rescale, and judging that dip by the long-expired
+        // phase-one deadline aborts a healthy transition with the whole drain budget
+        // unused. deploymentReadyTimestamp is the latch - stamped only when readiness was
+        // first observed, cleared when the transition ends - so past it, unreadiness is
+        // judged by the deadline that governs this phase: still bounded, a permanently
+        // broken deployment aborts at the drain deadline instead of wedging.
+        long deploymentReadyTimestamp =
+                instantStrToMillis(context.getDeploymentStatus().getDeploymentReadyTimestamp());
+        if (deploymentReadyTimestamp != 0 && isWaitForSourceDrainEnabled(context)) {
+            if (drainDeadline(context, deploymentReadyTimestamp) < clock.millis()) {
+                return abortDeployment(context, nextDeployment, nextState, deploymentName);
+            }
+            return retryDeployment(context, deploymentName);
+        }
+
+        if (abortTimestamp < clock.millis()) {
             return abortDeployment(context, nextDeployment, nextState, deploymentName);
         } else {
             return retryDeployment(context, deploymentName);
         }
+    }
+
+    /**
+     * The moment the drain gate's wait expires, measured from readiness: the gate is only entered
+     * once the deployment deletion delay has elapsed, so the delay is part of the budget. Built in
+     * exactly one place - one deadline serving two call sites is how a deadline ends up governing
+     * the wrong phase.
+     */
+    private long drainDeadline(BlueGreenContext context, long deploymentReadyTimestamp) {
+        return deploymentReadyTimestamp
+                + BlueGreenUtils.getDeploymentDeletionDelay(context)
+                + getCutoverDrainTimeout(context);
     }
 
     private UpdateControl<FlinkBlueGreenDeployment> retryDeployment(
@@ -689,6 +1034,7 @@ public class BlueGreenDeploymentService {
                 getPreviousState(nextState, context.getDeployments());
         context.getDeploymentStatus().setBlueGreenState(previousState);
         resetTransitionMarkers(context.getDeploymentStatus());
+        drainConfirmations.remove(confirmationKey(context));
 
         var error =
                 String.format(
@@ -735,6 +1081,7 @@ public class BlueGreenDeploymentService {
         LOG.info("Finalizing deployment '{}' to {} state", context.getDeploymentName(), nextState);
 
         resetTransitionMarkers(context.getDeploymentStatus());
+        drainConfirmations.remove(confirmationKey(context));
 
         updateBlueGreenIngress(context, nextState);
 
@@ -816,6 +1163,12 @@ public class BlueGreenDeploymentService {
 
     // ==================== Common Utility Methods ====================
 
+    /**
+     * Clears the markers that scope a transition, so the next one starts from a zero stopwatch.
+     * Every path that ends a transition must call this: the deployment ready timestamp is the
+     * origin of the cutover gate's hold clock, its settle window and its drain timeout, so a value
+     * left behind by one transition silently pre-expires all three on the next.
+     */
     private static void resetTransitionMarkers(FlinkBlueGreenDeploymentStatus status) {
         status.setDeploymentReadyTimestamp(millisToInstantStr(0));
         status.setAbortTimestamp(millisToInstantStr(0));
