@@ -28,7 +28,7 @@ import org.apache.flink.kubernetes.operator.controller.bluegreen.BlueGreenDeploy
 
 import io.javaoperatorsdk.operator.api.reconciler.UpdateControl;
 
-import static org.apache.flink.kubernetes.operator.controller.bluegreen.BlueGreenDeploymentService.patchStatusUpdateControl;
+import static org.apache.flink.kubernetes.operator.controller.bluegreen.BlueGreenDeploymentService.updateStatus;
 import static org.apache.flink.kubernetes.operator.utils.bluegreen.BlueGreenUtils.hasSpecChanged;
 import static org.apache.flink.kubernetes.operator.utils.bluegreen.BlueGreenUtils.setLastReconciledSpec;
 
@@ -49,7 +49,7 @@ public class InitializingBlueStateHandler extends AbstractBlueGreenStateHandler 
             LOG.info(
                     "Blocking initial deployment '{}' - job.state is SUSPENDED, waiting for RUNNING",
                     context.getBgDeployment().getMetadata().getName());
-            return patchStatusUpdateControl(context, null, JobStatus.SUSPENDED, null);
+            return updateStatus(context, null, JobStatus.SUSPENDED, null);
         }
 
         // Deploy only if this is the initial deployment (no previous spec exists)

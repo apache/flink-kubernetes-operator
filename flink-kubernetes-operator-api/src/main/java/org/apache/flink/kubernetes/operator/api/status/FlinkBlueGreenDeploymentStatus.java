@@ -39,12 +39,13 @@ public class FlinkBlueGreenDeploymentStatus {
     private JobStatus jobStatus = new JobStatus();
 
     /** The state of the blue/green transition. */
-    private FlinkBlueGreenDeploymentState blueGreenState;
+    private FlinkBlueGreenDeploymentState blueGreenState =
+            FlinkBlueGreenDeploymentState.INITIALIZING_BLUE;
 
     /** Last reconciled (serialized) deployment spec. */
     private String lastReconciledSpec;
 
-    /** Timestamp of last reconciliation. */
+    /** Timestamp of the last reconciliation that changed the status. */
     private String lastReconciledTimestamp;
 
     /** Computed from abortGracePeriodMs, timestamp after which the deployment should be aborted. */

@@ -34,6 +34,7 @@ import io.javaoperatorsdk.operator.api.reconciler.Reconciler;
 import io.javaoperatorsdk.operator.api.reconciler.UpdateControl;
 import lombok.AllArgsConstructor;
 import lombok.Getter;
+import org.junit.jupiter.api.Assertions;
 
 /** A wrapper around {@link FlinkBlueGreenDeploymentController} used by unit tests. */
 public class TestingFlinkBlueGreenDeploymentController
@@ -42,6 +43,8 @@ public class TestingFlinkBlueGreenDeploymentController
     @Getter private TestingFlinkResourceContextFactory contextFactory;
 
     public final FlinkBlueGreenDeploymentController flinkBlueGreenDeploymentController;
+
+    @Getter private int statusUpdateCount;
 
     public TestingFlinkBlueGreenDeploymentController(
             FlinkConfigManager configManager, TestingFlinkService flinkService) {
@@ -53,7 +56,8 @@ public class TestingFlinkBlueGreenDeploymentController
                         null);
 
         StatusRecorder<FlinkBlueGreenDeployment, FlinkBlueGreenDeploymentStatus> statusRecorder =
-                new StatusRecorder<>(new MetricManager<>(), (resource, status) -> {});
+                new StatusRecorder<>(
+                        new MetricManager<>(), (resource, status) -> statusUpdateCount++);
 
         flinkBlueGreenDeploymentController =
                 new FlinkBlueGreenDeploymentController(
@@ -65,8 +69,19 @@ public class TestingFlinkBlueGreenDeploymentController
             FlinkBlueGreenDeployment flinkBlueGreenDeployment,
             Context<FlinkBlueGreenDeployment> context)
             throws Exception {
+        return reconcileWithResult(flinkBlueGreenDeployment, context).updateControl;
+    }
+
+    public BlueGreenReconciliationResult reconcileWithResult(
+            FlinkBlueGreenDeployment flinkBlueGreenDeployment,
+            Context<FlinkBlueGreenDeployment> context)
+            throws Exception {
         var cloned = ReconciliationUtils.clone(flinkBlueGreenDeployment);
-        return flinkBlueGreenDeploymentController.reconcile(cloned, context);
+        var statusUpdatesBefore = statusUpdateCount;
+        var updateControl = flinkBlueGreenDeploymentController.reconcile(cloned, context);
+        Assertions.assertTrue(updateControl.isNoUpdate());
+        return new BlueGreenReconciliationResult(
+                updateControl, cloned, cloned.getStatus(), statusUpdateCount > statusUpdatesBefore);
     }
 
     @Override
@@ -85,5 +100,7 @@ public class TestingFlinkBlueGreenDeploymentController
         public FlinkBlueGreenDeployment deployment;
 
         public FlinkBlueGreenDeploymentStatus reconciledStatus;
+
+        public boolean statusUpdated;
     }
 }

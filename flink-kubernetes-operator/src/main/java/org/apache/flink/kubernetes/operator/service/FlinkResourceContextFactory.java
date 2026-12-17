@@ -24,7 +24,6 @@ import org.apache.flink.kubernetes.operator.api.FlinkBlueGreenDeployment;
 import org.apache.flink.kubernetes.operator.api.FlinkDeployment;
 import org.apache.flink.kubernetes.operator.api.FlinkSessionJob;
 import org.apache.flink.kubernetes.operator.api.FlinkStateSnapshot;
-import org.apache.flink.kubernetes.operator.api.status.FlinkBlueGreenDeploymentStatus;
 import org.apache.flink.kubernetes.operator.artifact.ArtifactManager;
 import org.apache.flink.kubernetes.operator.config.FlinkConfigManager;
 import org.apache.flink.kubernetes.operator.controller.FlinkBlueGreenDeployments;
@@ -106,11 +105,9 @@ public class FlinkResourceContextFactory implements AutoCloseable {
 
     public BlueGreenContext getBlueGreenContext(
             FlinkBlueGreenDeployment bgDeployment,
-            FlinkBlueGreenDeploymentStatus deploymentStatus,
             Context<FlinkBlueGreenDeployment> josdkContext,
             FlinkBlueGreenDeployments deployments) {
-        return new BlueGreenContext(
-                bgDeployment, deploymentStatus, josdkContext, deployments, this);
+        return new BlueGreenContext(bgDeployment, josdkContext, deployments, this);
     }
 
     @SuppressWarnings("unchecked")

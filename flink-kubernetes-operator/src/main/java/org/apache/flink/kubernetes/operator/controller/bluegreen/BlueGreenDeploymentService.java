@@ -101,7 +101,7 @@ public class BlueGreenDeploymentService {
 
         BlueGreenUtils.setAbortTimestamp(context);
 
-        return patchStatusUpdateControl(context, nextState, JobStatus.RECONCILING, null)
+        return updateStatus(context, nextState, JobStatus.RECONCILING, null)
                 .rescheduleAfter(BlueGreenUtils.getReconciliationReschedInterval(context));
     }
 
@@ -160,7 +160,7 @@ public class BlueGreenDeploymentService {
                         // reprocessing the TRANSITION once savepoint creation completes
                         var savepointingState =
                                 calculateSavepointingState(currentBlueGreenDeploymentType);
-                        return patchStatusUpdateControl(context, savepointingState, null, null)
+                        return updateStatus(context, savepointingState, null, null)
                                 .rescheduleAfter(getReconciliationReschedInterval(context));
                     }
 
@@ -510,8 +510,7 @@ public class BlueGreenDeploymentService {
 
         resetTransitionMarkers(context.getDeploymentStatus());
 
-        return patchStatusUpdateControl(context, nextState, JobStatus.SUSPENDED, null)
-                .rescheduleAfter(0);
+        return updateStatus(context, nextState, JobStatus.SUSPENDED, null).rescheduleAfter(0);
     }
 
     private UpdateControl<FlinkBlueGreenDeployment> handleSpecChangesDuringTransition(
@@ -601,7 +600,7 @@ public class BlueGreenDeploymentService {
                     deploymentDeletionDelayMs / 1000);
 
             deploymentStatus.setDeploymentReadyTimestamp(Instant.now().toString());
-            return patchStatusUpdateControl(context, null, null, null)
+            return UpdateControl.<FlinkBlueGreenDeployment>noUpdate()
                     .rescheduleAfter(deploymentDeletionDelayMs);
         }
 
@@ -674,7 +673,7 @@ public class BlueGreenDeploymentService {
                 deploymentName,
                 delay / 1000);
 
-        return patchStatusUpdateControl(context, null, null, null).rescheduleAfter(delay);
+        return UpdateControl.<FlinkBlueGreenDeployment>noUpdate().rescheduleAfter(delay);
     }
 
     private UpdateControl<FlinkBlueGreenDeployment> abortDeployment(
@@ -701,7 +700,7 @@ public class BlueGreenDeploymentService {
     private static UpdateControl<FlinkBlueGreenDeployment> markDeploymentFailing(
             BlueGreenContext context, String error) {
         LOG.error(error);
-        return patchStatusUpdateControl(context, null, JobStatus.FAILING, error);
+        return updateStatus(context, null, JobStatus.FAILING, error);
     }
 
     private static FlinkBlueGreenDeploymentState getPreviousState(
@@ -740,8 +739,7 @@ public class BlueGreenDeploymentService {
 
         // Finalize status and reschedule immediately so any pending spec changes
         // (e.g., suspend requested during transition) are picked up on next reconcile
-        return patchStatusUpdateControl(context, nextState, JobStatus.RUNNING, null)
-                .rescheduleAfter(0);
+        return updateStatus(context, nextState, JobStatus.RUNNING, null).rescheduleAfter(0);
     }
 
     /**
@@ -822,14 +820,13 @@ public class BlueGreenDeploymentService {
         status.setSavepointTriggerId(null);
     }
 
-    public static UpdateControl<FlinkBlueGreenDeployment> patchStatusUpdateControl(
+    public static UpdateControl<FlinkBlueGreenDeployment> updateStatus(
             BlueGreenContext context,
             FlinkBlueGreenDeploymentState deploymentState,
             JobStatus jobState,
             String error) {
 
         var deploymentStatus = context.getDeploymentStatus();
-        var flinkBlueGreenDeployment = context.getBgDeployment();
 
         if (deploymentState != null) {
             deploymentStatus.setBlueGreenState(deploymentState);
@@ -847,9 +844,7 @@ public class BlueGreenDeploymentService {
             deploymentStatus.setError(null);
         }
 
-        deploymentStatus.setLastReconciledTimestamp(java.time.Instant.now().toString());
-        flinkBlueGreenDeployment.setStatus(deploymentStatus);
-        return UpdateControl.patchStatus(flinkBlueGreenDeployment);
+        return UpdateControl.noUpdate();
     }
 
     // ==================== DTO/Result Classes ====================
