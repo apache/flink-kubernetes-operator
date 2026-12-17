@@ -146,6 +146,15 @@ public class BlueGreenDeploymentService {
             }
 
             if (currentFlinkDeployment != null && isFlinkDeploymentReady(currentFlinkDeployment)) {
+                if ((specDiff == BlueGreenDiffType.TRANSITION
+                                || specDiff == BlueGreenDiffType.SAVEPOINT_REDEPLOY)
+                        && isNextDeploymentStillPresent(context, currentBlueGreenDeploymentType)) {
+                    // The spec is intentionally not marked as reconciled, the transition starts
+                    // once the leftover deployment is gone
+                    return UpdateControl.<FlinkBlueGreenDeployment>noUpdate()
+                            .rescheduleAfter(getReconciliationReschedInterval(context));
+                }
+
                 if (specDiff == BlueGreenDiffType.TRANSITION) {
                     boolean savepointTriggered = false;
                     try {
@@ -219,6 +228,35 @@ public class BlueGreenDeploymentService {
         }
 
         return UpdateControl.noUpdate();
+    }
+
+    /**
+     * A transition must create the next deployment as a new resource. A deployment of that color
+     * left over from an aborted transition would be updated in place instead and resume from its
+     * own stop-savepoint or HA metadata, ignoring initialSavepointPath. It is therefore deleted,
+     * which cancels its job and removes its HA metadata, and the transition waits until it is gone.
+     */
+    private boolean isNextDeploymentStillPresent(
+            BlueGreenContext context, BlueGreenDeploymentType currentBlueGreenDeploymentType) {
+        var nextType =
+                calculateTransition(currentBlueGreenDeploymentType).nextBlueGreenDeploymentType;
+        FlinkDeployment leftover = context.getDeploymentByType(nextType);
+        if (leftover == null) {
+            return false;
+        }
+
+        var leftoverName = leftover.getMetadata().getName();
+        if (leftover.getMetadata().getDeletionTimestamp() == null) {
+            LOG.info(
+                    "Deleting leftover FlinkDeployment '{}' before starting the transition",
+                    leftoverName);
+            deleteFlinkDeployment(leftover, context);
+        } else {
+            LOG.info(
+                    "Waiting for FlinkDeployment '{}' to be deleted before starting the transition",
+                    leftoverName);
+        }
+        return true;
     }
 
     private boolean isChildSuspended(FlinkDeployment deployment) {

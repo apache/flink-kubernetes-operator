@@ -162,7 +162,7 @@ If the grace period expires first, the transition is aborted:
 
 The abort mechanism ensures that a failed deployment does not disrupt production traffic, while everything needed to investigate what went wrong with the attempted deployment stays in place.
 
-Recovery is then an ordinary next upgrade: inspect the suspended child for the root cause, correct the template, and apply it. The next spec change starts a fresh transition that redeploys the same color from the corrected spec.
+Recovery is then an ordinary next upgrade: inspect the suspended child for the root cause, correct the template, and apply it. The next spec change starts a fresh transition. It first deletes the suspended child, which cancels its job and removes its HA metadata, waits until the child is gone, and then creates the same color as a new resource from the corrected spec, restored from the state of the deployment that is serving. The suspended child is therefore only available for inspection until the next spec change.
 
 ## Configuration
 
