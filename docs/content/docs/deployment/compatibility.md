@@ -78,6 +78,19 @@ Using the public API classes from the `flink-kubernetes-operator-api` module car
 This is separate from the [Backward Compatibility](#backward-compatibility) guarantee, which protects already deployed resources at the Kubernetes level, not the Java model classes compiled against.
 {{< /hint >}}
 
+The module is built against Jackson 2. For applications on Jackson 3 (`tools.jackson`), each release also publishes the same classes rewritten for Jackson 3 under the `jackson3` classifier:
+
+```xml
+<dependency>
+    <groupId>org.apache.flink</groupId>
+    <artifactId>flink-kubernetes-operator-api</artifactId>
+    <version>${operator.version}</version>
+    <classifier>jackson3</classifier>
+</dependency>
+```
+
+The classifier jar is a bytecode rewrite of the main jar, so its dependencies are still declared for Jackson 2: put Jackson 3 and a fabric8 Kubernetes client built for Jackson 3 (8.0 or later) on the classpath yourself.
+
 ## Flink
 
 ### Supported Flink Versions
