@@ -222,6 +222,8 @@ A deployment is considered unhealthy when:
 
 With `kubernetes.operator.job.restart.failed` set to `true`, the operator restarts a job that reached the terminal `FAILED` state: the failed job is deleted and redeployed from the latest successful checkpoint. This can be useful when the job is able to reconfigure itself on restart to handle the failure.
 
+A job that would be restarted from its latest checkpoint is not restarted when that checkpoint is unknown, for example because it was kept in JobManager memory: the operator reports that a manual restore is required instead. For a `FlinkDeployment`, the failed JobManager is kept until `kubernetes.operator.jm-deployment.shutdown-ttl` removes it.
+
 ## Rollbacks
 
 {{< hint warning >}}

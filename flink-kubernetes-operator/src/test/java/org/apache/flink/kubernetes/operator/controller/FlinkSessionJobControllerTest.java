@@ -60,6 +60,7 @@ import static org.apache.flink.api.common.JobStatus.FINISHED;
 import static org.apache.flink.api.common.JobStatus.RECONCILING;
 import static org.apache.flink.api.common.JobStatus.RUNNING;
 import static org.apache.flink.kubernetes.operator.TestUtils.MAX_RECONCILE_TIMES;
+import static org.apache.flink.kubernetes.operator.api.status.CommonStatus.MSG_MANUAL_RESTORE_REQUIRED;
 import static org.apache.flink.kubernetes.operator.config.KubernetesOperatorConfigOptions.SNAPSHOT_RESOURCE_ENABLED;
 import static org.apache.flink.kubernetes.operator.utils.EventRecorder.Reason.ValidationError;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -1060,21 +1061,20 @@ class FlinkSessionJobControllerTest {
                                         System.currentTimeMillis())),
                         Optional.empty()));
 
-        // Reconcile - should handle the UpgradeFailureException gracefully
         testController.events().clear();
         testController.reconcile(sessionJob, context);
 
         // Job status should reflect FINISHED, not be stuck at RECONCILING
         assertEquals(FINISHED, sessionJob.getStatus().getJobStatus().getState());
-
-        // Reconciliation status should reflect the error
         assertEquals(
                 ReconciliationState.DEPLOYED,
                 sessionJob.getStatus().getReconciliationStatus().getState());
 
-        // Error should be recorded about the non-externally-addressable checkpoint
-        assertNotNull(sessionJob.getStatus().getError());
-        assertTrue(sessionJob.getStatus().getError().contains("not externally addressable"));
+        // The observer no longer fails, it marks the latest state unknown
+        assertNull(sessionJob.getStatus().getError());
+        assertEquals(
+                NonPersistentMetadataCheckpointStorageLocation.EXTERNAL_POINTER,
+                sessionJob.getStatus().getJobStatus().getUpgradeSavepointPath());
 
         // Verify warning event was emitted with the specific reason
         var errorEvent =
@@ -1084,6 +1084,8 @@ class FlinkSessionJobControllerTest {
         assertTrue(errorEvent.isPresent());
         assertEquals("CheckpointNotFound", errorEvent.get().getReason());
         assertTrue(errorEvent.get().getMessage().contains("not externally addressable"));
+        // Nothing needs restoring unless the job is restored stateful later
+        assertFalse(errorEvent.get().getMessage().contains(MSG_MANUAL_RESTORE_REQUIRED));
     }
 
     private static void assertSuspendCompleted(

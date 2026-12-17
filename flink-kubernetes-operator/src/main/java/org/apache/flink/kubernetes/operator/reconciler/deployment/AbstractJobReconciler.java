@@ -264,7 +264,9 @@ public abstract class AbstractJobReconciler<
 
             if (!SnapshotUtils.lastSavepointKnown(status)) {
                 throw new UpgradeFailureException(
-                        "Job is in terminal state but last checkpoint is unknown, possibly due to an unrecoverable restore error. "
+                        "Job is in terminal state but last checkpoint is unknown, "
+                                + SnapshotUtils.unknownSavepointCause(status)
+                                + ". "
                                 + MSG_MANUAL_RESTORE_REQUIRED,
                         "UpgradeFailed");
             }
@@ -470,6 +472,10 @@ public abstract class AbstractJobReconciler<
         Optional<String> savepointOpt = Optional.empty();
 
         if (spec.getJob().getUpgradeMode() == UpgradeMode.SAVEPOINT) {
+            // A marker in place of a savepoint means the latest state is unknown
+            if (!SnapshotUtils.lastSavepointKnown(ctx.getResource().getStatus())) {
+                throw unknownStateFailure(ctx.getResource().getStatus());
+            }
             savepointOpt =
                     Optional.ofNullable(
                             ctx.getResource().getStatus().getJobStatus().getUpgradeSavepointPath());
@@ -543,6 +549,22 @@ public abstract class AbstractJobReconciler<
         var jobStatus = status.getJobStatus().getState();
         if (jobStatus == org.apache.flink.api.common.JobStatus.FAILED
                 && ctx.getObserveConfig().get(OPERATOR_JOB_RESTART_FAILED)) {
+            if (resubmitUpgradeMode(ctx, false) == UpgradeMode.SAVEPOINT
+                    && !SnapshotUtils.lastSavepointKnown(status)) {
+                // The resubmit would be refused. Report it without throwing and keep the failed
+                // JobManager for inspection, so the regular terminal JobManager cleanup still runs.
+                var failure = unknownStateFailure(status);
+                ReconciliationUtils.updateForReconciliationError(ctx, failure);
+                eventRecorder.triggerEvent(
+                        ctx.getResource(),
+                        EventRecorder.Type.Warning,
+                        failure.getReason(),
+                        failure.getMessage(),
+                        EventRecorder.Component.Job,
+                        failure.getReason(),
+                        ctx.getKubernetesClient());
+                return false;
+            }
             LOG.info("Stopping failed Flink job...");
             cleanupAfterFailedJob(ctx);
             status.setError(null);
@@ -554,6 +576,15 @@ public abstract class AbstractJobReconciler<
 
             return savepointTriggered || checkpointTriggered;
         }
+    }
+
+    private static UpgradeFailureException unknownStateFailure(CommonStatus<?> status) {
+        return new UpgradeFailureException(
+                "Latest state of the job is unknown, "
+                        + SnapshotUtils.unknownSavepointCause(status)
+                        + ". "
+                        + MSG_MANUAL_RESTORE_REQUIRED,
+                "RestoreFailed");
     }
 
     /**
@@ -662,20 +693,35 @@ public abstract class AbstractJobReconciler<
             throws Exception {
         LOG.info("Resubmitting Flink job...");
         SPEC specToRecover = ReconciliationUtils.getDeployedSpec(ctx.getResource());
+        var upgradeMode = resubmitUpgradeMode(ctx, requireHaMetadata);
+        specToRecover.getJob().setUpgradeMode(upgradeMode);
+        restoreJob(ctx, specToRecover, ctx.getObserveConfig(), requireHaMetadata);
+    }
 
-        var upgradeStatePath =
-                ctx.getResource().getStatus().getJobStatus().getUpgradeSavepointPath();
-        var savepointLegacy =
-                ctx.getResource().getStatus().getJobStatus().getSavepointInfo().getLastSavepoint();
-        var lastSavepointKnown = upgradeStatePath != null || savepointLegacy != null;
+    /**
+     * Returns the upgrade mode {@link #resubmitJob} restores the job with. Without HA metadata a
+     * job last deployed with a savepoint is restored from one even if its spec is now stateless.
+     */
+    private UpgradeMode resubmitUpgradeMode(
+            FlinkResourceContext<CR> ctx, boolean requireHaMetadata) {
 
         if (requireHaMetadata) {
-            specToRecover.getJob().setUpgradeMode(UpgradeMode.LAST_STATE);
-        } else if (ctx.getResource().getSpec().getJob().getUpgradeMode() != UpgradeMode.STATELESS
-                && lastSavepointKnown) {
-            specToRecover.getJob().setUpgradeMode(UpgradeMode.SAVEPOINT);
+            return UpgradeMode.LAST_STATE;
         }
-        restoreJob(ctx, specToRecover, ctx.getObserveConfig(), requireHaMetadata);
+
+        var resource = ctx.getResource();
+        var jobStatus = resource.getStatus().getJobStatus();
+        var savepointRecorded =
+                jobStatus.getUpgradeSavepointPath() != null
+                        || jobStatus.getSavepointInfo().getLastSavepoint() != null;
+
+        if (resource.getSpec().getJob().getUpgradeMode() != UpgradeMode.STATELESS
+                && !JobStatusUtils.isBatchJob(ctx.getObserveConfig())
+                && savepointRecorded) {
+            return UpgradeMode.SAVEPOINT;
+        }
+
+        return ReconciliationUtils.getDeployedSpec(resource).getJob().getUpgradeMode();
     }
 
     private void redeployWithSavepoint(

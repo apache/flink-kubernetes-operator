@@ -38,6 +38,7 @@ import org.apache.flink.kubernetes.operator.utils.ConfigOptionUtils;
 import org.apache.flink.kubernetes.operator.utils.EventRecorder;
 import org.apache.flink.kubernetes.operator.utils.FlinkStateSnapshotUtils;
 import org.apache.flink.kubernetes.operator.utils.SnapshotUtils;
+import org.apache.flink.runtime.state.memory.NonPersistentMetadataCheckpointStorageLocation;
 import org.apache.flink.util.CollectionUtil;
 
 import org.slf4j.Logger;
@@ -75,6 +76,7 @@ public class SnapshotObserver<
             Set.of(SnapshotTriggerType.PERIODIC, SnapshotTriggerType.UPGRADE);
     private static final Set<FlinkStateSnapshotStatus.State> TERMINAL_SNAPSHOT_STATES =
             EnumSet.of(COMPLETED, FAILED, ABANDONED);
+    private static final String CHECKPOINT_NOT_FOUND = "CheckpointNotFound";
 
     private final EventRecorder eventRecorder;
 
@@ -459,13 +461,32 @@ public class SnapshotObserver<
     }
 
     private void observeLatestCheckpoint(FlinkResourceContext<CR> ctx, String jobId) {
-        var status = ctx.getResource().getStatus();
+        var resource = ctx.getResource();
+        var status = resource.getStatus();
         var jobStatus = status.getJobStatus();
 
         ctx.getFlinkService()
                 .getLastCheckpoint(JobID.fromHexString(jobId), ctx.getObserveConfig())
                 .ifPresentOrElse(
-                        snapshot -> jobStatus.setUpgradeSavepointPath(snapshot.getLocation()),
+                        snapshot -> {
+                            // The pointer of an in-memory checkpoint is recorded as it is:
+                            // SnapshotUtils.lastSavepointKnown treats it as unknown, so only a
+                            // stateful restore is refused and other spec changes go through.
+                            if (NonPersistentMetadataCheckpointStorageLocation.EXTERNAL_POINTER
+                                    .equals(snapshot.getLocation())) {
+                                eventRecorder.triggerEvent(
+                                        resource,
+                                        EventRecorder.Type.Warning,
+                                        CHECKPOINT_NOT_FOUND,
+                                        "Latest checkpoint is not externally addressable,"
+                                                + " so the latest state of the job is unknown"
+                                                + " and a stateful restore will be refused.",
+                                        EventRecorder.Component.Job,
+                                        CHECKPOINT_NOT_FOUND,
+                                        ctx.getKubernetesClient());
+                            }
+                            jobStatus.setUpgradeSavepointPath(snapshot.getLocation());
+                        },
                         () -> {
                             if (ReconciliationUtils.isJobCancelled(status)) {
                                 // For cancelled jobs the observed savepoint is always definite,
