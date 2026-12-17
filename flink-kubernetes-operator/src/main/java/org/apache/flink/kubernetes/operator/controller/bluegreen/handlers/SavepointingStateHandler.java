@@ -25,7 +25,7 @@ import org.apache.flink.kubernetes.operator.controller.bluegreen.BlueGreenDeploy
 
 import io.javaoperatorsdk.operator.api.reconciler.UpdateControl;
 
-import static org.apache.flink.kubernetes.operator.controller.bluegreen.BlueGreenDeploymentService.patchStatusUpdateControl;
+import static org.apache.flink.kubernetes.operator.controller.bluegreen.BlueGreenDeploymentService.updateStatus;
 import static org.apache.flink.kubernetes.operator.utils.bluegreen.BlueGreenUtils.getReconciliationReschedInterval;
 
 /** State handler for managing Blue/Green deployment savepointing transitions. */
@@ -48,7 +48,7 @@ public class SavepointingStateHandler extends AbstractBlueGreenStateHandler {
                     getSupportedState() == FlinkBlueGreenDeploymentState.SAVEPOINTING_BLUE
                             ? FlinkBlueGreenDeploymentState.ACTIVE_BLUE
                             : FlinkBlueGreenDeploymentState.ACTIVE_GREEN;
-            return patchStatusUpdateControl(context, nextState, null, null).rescheduleAfter(0);
+            return updateStatus(context, nextState, null, null).rescheduleAfter(0);
         }
 
         // TODO: this will wait indefinitely for a savepoint to complete,

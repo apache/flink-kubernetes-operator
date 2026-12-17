@@ -50,7 +50,6 @@ import io.fabric8.kubernetes.api.model.networking.v1.Ingress;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import io.fabric8.kubernetes.client.server.mock.EnableKubernetesMockClient;
 import io.javaoperatorsdk.operator.api.reconciler.Context;
-import io.javaoperatorsdk.operator.api.reconciler.UpdateControl;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -133,9 +132,110 @@ public class FlinkBlueGreenDeploymentControllerTest {
         kubernetesClient.resource(blueGreenDeployment).create();
 
         var rs = reconcile(blueGreenDeployment);
-        assertTrue(rs.updateControl.isNoUpdate());
-        assertNull(rs.reconciledStatus);
+        assertFalse(rs.statusUpdated);
+        assertNull(rs.reconciledStatus.getLastReconciledSpec());
         assertTrue(getFlinkDeployments().isEmpty());
+    }
+
+    @Test
+    public void verifyStatusIsOnlyWrittenWhenItChanges() throws Exception {
+        var blueGreenDeployment =
+                buildSessionCluster(
+                        TEST_DEPLOYMENT_NAME,
+                        TEST_NAMESPACE,
+                        FlinkVersion.v1_20,
+                        null,
+                        UpgradeMode.STATELESS);
+        blueGreenDeployment
+                .getSpec()
+                .getConfiguration()
+                .put(BLUEGREEN_ABORT_GRACE_PERIOD.key(), "60000");
+
+        // The first reconciliation deploys Blue and writes the status once
+        var rs = initialPhaseBasicDeployment(blueGreenDeployment, false);
+        assertEquals(1, testController.getStatusUpdateCount());
+        assertEquals(1, getFlinkDeployments().size());
+        var statusWhileWaiting = rs.reconciledStatus;
+        assertEquals(
+                FlinkBlueGreenDeploymentState.TRANSITIONING_TO_BLUE,
+                statusWhileWaiting.getBlueGreenState());
+
+        // Waiting for Blue to become ready reschedules and leaves the status as it is
+        for (int i = 0; i < 2; i++) {
+            rs = reconcile(rs.deployment);
+            assertFalse(rs.statusUpdated);
+            assertTrue(rs.updateControl.getScheduleDelay().isPresent());
+            assertEquals(statusWhileWaiting, rs.reconciledStatus);
+        }
+        assertEquals(
+                statusWhileWaiting, kubernetesClient.resource(rs.deployment).get().getStatus());
+
+        // Blue becoming ready changes the status, so it is written with a new timestamp
+        simulateSubmitAndSuccessfulJobStart(getFlinkDeployments().get(0));
+        var minReconciliationTs = System.currentTimeMillis() - 1;
+        rs = reconcile(rs.deployment);
+
+        assertEquals(2, testController.getStatusUpdateCount());
+        assertEquals(
+                FlinkBlueGreenDeploymentState.ACTIVE_BLUE, rs.reconciledStatus.getBlueGreenState());
+        assertTrue(
+                minReconciliationTs
+                        < instantStrToMillis(rs.reconciledStatus.getLastReconciledTimestamp()));
+        assertEquals(
+                rs.reconciledStatus, kubernetesClient.resource(rs.deployment).get().getStatus());
+    }
+
+    @Test
+    public void verifyStatusIsNotRevertedByStaleResource() throws Exception {
+        var blueGreenDeployment =
+                buildSessionCluster(
+                        TEST_DEPLOYMENT_NAME,
+                        TEST_NAMESPACE,
+                        FlinkVersion.v1_20,
+                        null,
+                        UpgradeMode.STATELESS);
+        blueGreenDeployment
+                .getSpec()
+                .getConfiguration()
+                .put(BLUEGREEN_ABORT_GRACE_PERIOD.key(), "60000");
+        var rs = initialPhaseBasicDeployment(blueGreenDeployment, false);
+        assertEquals(
+                FlinkBlueGreenDeploymentState.TRANSITIONING_TO_BLUE,
+                rs.reconciledStatus.getBlueGreenState());
+
+        // The next reconciliation can still be handed the resource as it was before the status
+        // was written
+        assertEquals(
+                FlinkBlueGreenDeploymentState.INITIALIZING_BLUE,
+                blueGreenDeployment.getStatus().getBlueGreenState());
+        var staleRs = reconcile(blueGreenDeployment);
+
+        assertFalse(staleRs.statusUpdated);
+        assertEquals(rs.reconciledStatus, staleRs.reconciledStatus);
+        assertEquals(1, getFlinkDeployments().size());
+    }
+
+    @Test
+    public void verifyStatusIsTakenFromResourceAfterOperatorRestart() throws Exception {
+        var blueGreenDeployment =
+                buildSessionCluster(
+                        TEST_DEPLOYMENT_NAME,
+                        TEST_NAMESPACE,
+                        FlinkVersion.v1_20,
+                        null,
+                        UpgradeMode.STATELESS);
+        var rs = executeBasicDeployment(FlinkVersion.v1_20, blueGreenDeployment, false, null);
+        var statusBeforeRestart = rs.reconciledStatus;
+        assertEquals(
+                FlinkBlueGreenDeploymentState.ACTIVE_BLUE, statusBeforeRestart.getBlueGreenState());
+
+        // A restarted operator has no cached status and continues from the one of the resource
+        testController = new TestingFlinkBlueGreenDeploymentController(configManager, flinkService);
+        rs = reconcile(rs.deployment);
+
+        assertFalse(rs.statusUpdated);
+        assertEquals(statusBeforeRestart, rs.reconciledStatus);
+        assertEquals(1, getFlinkDeployments().size());
     }
 
     @ParameterizedTest
@@ -284,7 +384,7 @@ public class FlinkBlueGreenDeploymentControllerTest {
         assertEquals(
                 FlinkBlueGreenDeploymentState.SAVEPOINTING_BLUE,
                 rs.reconciledStatus.getBlueGreenState());
-        assertTrue(rs.updateControl.isPatchStatus());
+        assertTrue(rs.statusUpdated);
         assertTrue(rs.updateControl.getScheduleDelay().isPresent());
 
         // This next reconciliation should continue waiting on the pending savepoint
@@ -293,7 +393,7 @@ public class FlinkBlueGreenDeploymentControllerTest {
         // NOTE: internally the above reconcile call invokes the fetchSavepointInfo on the trigger,
         // the TestFlinkService automatically sets it to "true" (completed)
 
-        assertTrue(rs.updateControl.isNoUpdate());
+        assertFalse(rs.statusUpdated);
         assertTrue(rs.updateControl.getScheduleDelay().isPresent());
 
         // Completing the savepoint
@@ -304,7 +404,7 @@ public class FlinkBlueGreenDeploymentControllerTest {
 
         assertEquals(
                 FlinkBlueGreenDeploymentState.ACTIVE_BLUE, rs.reconciledStatus.getBlueGreenState());
-        assertTrue(rs.updateControl.isPatchStatus());
+        assertTrue(rs.statusUpdated);
         assertTrue(rs.updateControl.getScheduleDelay().isPresent());
         return rs;
     }
@@ -565,7 +665,7 @@ public class FlinkBlueGreenDeploymentControllerTest {
         var minReconciliationTs = System.currentTimeMillis() - 1;
         rs = reconcile(rs.deployment);
 
-        assertTrue(rs.updateControl.isPatchStatus());
+        assertTrue(rs.statusUpdated);
         assertTrue(
                 minReconciliationTs
                         < instantStrToMillis(rs.reconciledStatus.getLastReconciledTimestamp()));
@@ -583,7 +683,7 @@ public class FlinkBlueGreenDeploymentControllerTest {
 
         // No update
         rs = reconcile(rs.deployment);
-        assertTrue(rs.updateControl.isNoUpdate());
+        assertFalse(rs.statusUpdated);
     }
 
     @ParameterizedTest
@@ -630,8 +730,7 @@ public class FlinkBlueGreenDeploymentControllerTest {
         Long reschedDelayMs = 0L;
         for (int i = 0; i < 2; i++) {
             rs = reconcile(rs.deployment);
-            assertTrue(rs.updateControl.isPatchStatus());
-            assertFalse(rs.updateControl.isPatchResource());
+            assertFalse(rs.statusUpdated);
             assertTrue(rs.updateControl.getScheduleDelay().isPresent());
             reschedDelayMs = rs.updateControl.getScheduleDelay().get();
             assertTrue(
@@ -647,7 +746,7 @@ public class FlinkBlueGreenDeploymentControllerTest {
         // After the retries are exhausted
         rs = reconcile(rs.deployment);
 
-        assertTrue(rs.updateControl.isPatchStatus());
+        assertTrue(rs.statusUpdated);
 
         // The first job should be RUNNING, the second should be SUSPENDED
         assertFailingJobStatus(rs);
@@ -906,7 +1005,7 @@ public class FlinkBlueGreenDeploymentControllerTest {
         simulateSuccessfulJobStart(getFlinkDeployments().get(1));
         rs = reconcile(rs.deployment);
         assertTrue(
-                rs.updateControl.isPatchStatus(),
+                rs.statusUpdated,
                 "on redeploy, Green becoming ready must mark-ready and reschedule, not immediately delete Blue");
         assertTrue(rs.updateControl.getScheduleDelay().isPresent());
         assertEquals(
@@ -1037,7 +1136,7 @@ public class FlinkBlueGreenDeploymentControllerTest {
 
         // No-op if the spec remains the same
         rs = reconcile(rs.deployment);
-        assertTrue(rs.updateControl.isNoUpdate());
+        assertFalse(rs.statusUpdated);
 
         simulateChangeInSpec(rs.deployment, "MODIFIED_VALUE", 0, null);
 
@@ -1046,7 +1145,7 @@ public class FlinkBlueGreenDeploymentControllerTest {
 
         // Any error should've been cleaned up
         assertNull(rs.reconciledStatus.getError());
-        assertTrue(rs.updateControl.isPatchStatus());
+        assertTrue(rs.statusUpdated);
         assertTrue(
                 rs.updateControl.getScheduleDelay().isPresent()
                         && rs.updateControl.getScheduleDelay().get() > 0);
@@ -1276,10 +1375,8 @@ public class FlinkBlueGreenDeploymentControllerTest {
         bg.getSpec().getTemplate().getSpec().getJob().setState(JobState.SUSPENDED);
         kubernetesClient.resource(bg).createOrReplace();
 
-        // First reconcile initializes status to INITIALIZING_BLUE
+        // First reconcile: handler detects SUSPENDED and blocks
         var rs = reconcile(bg);
-        // Second reconcile: handler detects SUSPENDED and blocks
-        rs = reconcile(rs.deployment);
 
         // Block child creation when initial state is SUSPENDED
         assertEquals(0, getFlinkDeployments().size(), "No child should be created");
@@ -1287,6 +1384,10 @@ public class FlinkBlueGreenDeploymentControllerTest {
                 JobStatus.SUSPENDED,
                 rs.reconciledStatus.getJobStatus().getState(),
                 "Job status should be SUSPENDED when initial deployment is blocked");
+
+        // Staying blocked does not write the status again
+        rs = reconcile(rs.deployment);
+        assertFalse(rs.statusUpdated);
 
         // Flip to RUNNING and reconcile again
         bg = rs.deployment;
@@ -1559,7 +1660,7 @@ public class FlinkBlueGreenDeploymentControllerTest {
     private void assertIgnoreOperationTriggered(
             TestingFlinkBlueGreenDeploymentController.BlueGreenReconciliationResult rs) {
         // For IGNORE behavior, we expect noUpdate (no patch status, no reschedule)
-        assertFalse(rs.updateControl.isPatchStatus());
+        assertFalse(rs.statusUpdated);
         assertFalse(rs.updateControl.isPatchResource());
         assertFalse(rs.updateControl.getScheduleDelay().isPresent());
     }
@@ -1567,7 +1668,7 @@ public class FlinkBlueGreenDeploymentControllerTest {
     private void assertPatchOperationTriggered(
             TestingFlinkBlueGreenDeploymentController.BlueGreenReconciliationResult rs,
             long minReconciliationTs) {
-        assertTrue(rs.updateControl.isPatchStatus());
+        assertTrue(rs.statusUpdated);
         assertTrue(rs.updateControl.getScheduleDelay().isPresent());
         assertTrue(rs.updateControl.getScheduleDelay().get() > 0);
         assertTrue(
@@ -1603,7 +1704,7 @@ public class FlinkBlueGreenDeploymentControllerTest {
             TestingFlinkBlueGreenDeploymentController.BlueGreenReconciliationResult rs,
             FlinkBlueGreenDeploymentState expectedBGDeploymentState)
             throws Exception {
-        assertTrue(rs.updateControl.isPatchStatus());
+        assertTrue(rs.statusUpdated);
         assertTrue(
                 minReconciliationTs
                         < instantStrToMillis(rs.reconciledStatus.getLastReconciledTimestamp()));
@@ -1618,7 +1719,7 @@ public class FlinkBlueGreenDeploymentControllerTest {
 
         // Subsequent reconciliation calls after finalization = NO-OP
         rs = reconcile(rs.deployment);
-        assertTrue(rs.updateControl.isNoUpdate());
+        assertFalse(rs.statusUpdated);
     }
 
     private TestingFlinkBlueGreenDeploymentController.BlueGreenReconciliationResult
@@ -1666,22 +1767,11 @@ public class FlinkBlueGreenDeploymentControllerTest {
         // Create the resource in the mock server before reconciling
         kubernetesClient.resource(blueGreenDeployment).createOrReplace();
 
-        // 1a. Initializing deploymentStatus with this call
+        // The first reconciliation initializes the status and executes the deployment
         var rs = reconcile(blueGreenDeployment);
 
         if (execAssertions) {
-            assertTrue(rs.updateControl.getScheduleDelay().isPresent());
-            assertEquals(0, (long) rs.updateControl.getScheduleDelay().get());
-            assertEquals(
-                    FlinkBlueGreenDeploymentState.INITIALIZING_BLUE,
-                    rs.reconciledStatus.getBlueGreenState());
-        }
-
-        // 1b. Executing the actual deployment
-        rs = reconcile(rs.deployment);
-
-        if (execAssertions) {
-            assertTrue(rs.updateControl.isPatchStatus());
+            assertTrue(rs.statusUpdated);
             assertTrue(
                     minReconciliationTs
                             < instantStrToMillis(rs.reconciledStatus.getLastReconciledTimestamp()));
@@ -1705,7 +1795,7 @@ public class FlinkBlueGreenDeploymentControllerTest {
             throws Exception {
         var deletionDelay = rs.updateControl.getScheduleDelay().get();
 
-        assertTrue(rs.updateControl.isPatchStatus());
+        assertTrue(rs.statusUpdated);
         assertEquals(expectedDeletionDelay, deletionDelay);
         assertTrue(instantStrToMillis(rs.reconciledStatus.getDeploymentReadyTimestamp()) > 0);
         assertEquals(
@@ -1716,7 +1806,7 @@ public class FlinkBlueGreenDeploymentControllerTest {
         rs = reconcile(rs.deployment);
         var remainingDeletionDelay = rs.updateControl.getScheduleDelay().get();
         assertTrue(remainingDeletionDelay <= expectedDeletionDelay);
-        assertTrue(rs.updateControl.isNoUpdate());
+        assertFalse(rs.statusUpdated);
 
         Thread.sleep(remainingDeletionDelay);
     }
@@ -1737,7 +1827,7 @@ public class FlinkBlueGreenDeploymentControllerTest {
 
         // Any error should've been cleaned up
         assertNull(rs.reconciledStatus.getError());
-        assertTrue(rs.updateControl.isPatchStatus());
+        assertTrue(rs.statusUpdated);
         assertTrue(
                 minReconciliationTs
                         < instantStrToMillis(rs.reconciledStatus.getLastReconciledTimestamp()));
@@ -1764,18 +1854,15 @@ public class FlinkBlueGreenDeploymentControllerTest {
         // Logic for the deployment to get deleted
         assertDeploymentDeleted(rs, ALT_DELETION_DELAY_VALUE, bgSpecBefore);
 
-        // Calling the rescheduled reconciliation (will delete the deployment)
-        reconcile(rs.deployment);
+        // Calling the rescheduled reconciliation (will delete the deployment and finalize)
+        minReconciliationTs = System.currentTimeMillis() - 1;
+        rs = reconcile(rs.deployment);
 
         // Old Blue deployment deleted, Green is the active one
         flinkDeployments = getFlinkDeployments();
         assertEquals(1, flinkDeployments.size());
         assertEquals(greenDeploymentName, flinkDeployments.get(0).getMetadata().getName());
 
-        minReconciliationTs = System.currentTimeMillis() - 1;
-        rs = reconcile(rs.deployment);
-
-        assertTrue(rs.updateControl.isPatchStatus());
         assertFinalized(minReconciliationTs, rs, FlinkBlueGreenDeploymentState.ACTIVE_GREEN);
     }
 
@@ -1814,17 +1901,7 @@ public class FlinkBlueGreenDeploymentControllerTest {
      */
     private TestingFlinkBlueGreenDeploymentController.BlueGreenReconciliationResult reconcile(
             FlinkBlueGreenDeployment blueGreenDeployment) throws Exception {
-        UpdateControl<FlinkBlueGreenDeployment> updateControl =
-                testController.reconcile(blueGreenDeployment, context);
-
-        return new TestingFlinkBlueGreenDeploymentController.BlueGreenReconciliationResult(
-                updateControl,
-                updateControl.isNoUpdate()
-                        ? blueGreenDeployment
-                        : updateControl.getResource().get(),
-                updateControl.isNoUpdate()
-                        ? blueGreenDeployment.getStatus()
-                        : updateControl.getResource().get().getStatus());
+        return testController.reconcileWithResult(blueGreenDeployment, context);
     }
 
     private void simulateSubmitAndSuccessfulJobStart(FlinkDeployment deployment) throws Exception {

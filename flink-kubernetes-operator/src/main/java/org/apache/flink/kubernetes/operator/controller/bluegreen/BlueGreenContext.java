@@ -36,13 +36,16 @@ import lombok.RequiredArgsConstructor;
 @RequiredArgsConstructor
 public class BlueGreenContext {
     private final FlinkBlueGreenDeployment bgDeployment;
-    private final FlinkBlueGreenDeploymentStatus deploymentStatus;
     private final Context<FlinkBlueGreenDeployment> josdkContext;
     private final FlinkBlueGreenDeployments deployments;
     private final FlinkResourceContextFactory ctxFactory;
 
     public String getDeploymentName() {
         return bgDeployment.getMetadata().getName();
+    }
+
+    public FlinkBlueGreenDeploymentStatus getDeploymentStatus() {
+        return bgDeployment.getStatus();
     }
 
     public FlinkDeployment getBlueDeployment() {

@@ -26,6 +26,7 @@ import org.apache.flink.kubernetes.operator.controller.bluegreen.BlueGreenDeploy
 import org.apache.flink.kubernetes.operator.controller.bluegreen.BlueGreenStateHandlerRegistry;
 import org.apache.flink.kubernetes.operator.controller.bluegreen.handlers.BlueGreenStateHandler;
 import org.apache.flink.kubernetes.operator.health.CanaryResourceManager;
+import org.apache.flink.kubernetes.operator.reconciler.ReconciliationUtils;
 import org.apache.flink.kubernetes.operator.service.FlinkResourceContextFactory;
 import org.apache.flink.kubernetes.operator.utils.EventSourceUtils;
 import org.apache.flink.kubernetes.operator.utils.StatusRecorder;
@@ -39,6 +40,7 @@ import io.javaoperatorsdk.operator.processing.event.source.EventSource;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -64,10 +66,12 @@ import static org.apache.flink.kubernetes.operator.api.status.FlinkBlueGreenDepl
  * <p>{@link #reconcile(FlinkBlueGreenDeployment, Context)} performs:
  *
  * <ol>
+ *   <li>Restore the status from the {@link StatusRecorder} cache.
  *   <li>Create a {@link BlueGreenContext} with the current deployment state.
  *   <li>Query {@link BlueGreenStateHandlerRegistry} for the appropriate handler.
  *   <li>Delegate to {@link BlueGreenStateHandler#handle(BlueGreenContext)}.
  *   <li>The handler invokes {@link BlueGreenDeploymentService} operations.
+ *   <li>Write the status through the {@link StatusRecorder} if the handler changed it.
  *   <li>Return an {@link UpdateControl} with the next reconciliation schedule.
  * </ol>
  */
@@ -115,39 +119,31 @@ public class FlinkBlueGreenDeploymentController implements Reconciler<FlinkBlueG
             return UpdateControl.noUpdate();
         }
 
+        statusRecorder.updateStatusFromCache(bgDeployment);
         FlinkBlueGreenDeploymentStatus deploymentStatus = bgDeployment.getStatus();
+        FlinkBlueGreenDeploymentStatus previousStatus = ReconciliationUtils.clone(deploymentStatus);
 
-        if (deploymentStatus == null) {
-            var context =
-                    ctxFactory.getBlueGreenContext(
-                            bgDeployment, new FlinkBlueGreenDeploymentStatus(), josdkContext, null);
-            UpdateControl<FlinkBlueGreenDeployment> updateControl =
-                    BlueGreenDeploymentService.patchStatusUpdateControl(
-                                    context, INITIALIZING_BLUE, null, null)
-                            .rescheduleAfter(0);
-            statusRecorder.patchAndCacheStatus(bgDeployment, josdkContext.getClient());
-            return updateControl;
-        } else {
-            FlinkBlueGreenDeploymentState currentState = deploymentStatus.getBlueGreenState();
-            var context =
-                    ctxFactory.getBlueGreenContext(
-                            bgDeployment,
-                            deploymentStatus,
-                            josdkContext,
-                            currentState == INITIALIZING_BLUE
-                                    ? null
-                                    : FlinkBlueGreenDeployments.fromSecondaryResources(
-                                            josdkContext));
+        FlinkBlueGreenDeploymentState currentState = deploymentStatus.getBlueGreenState();
+        var context =
+                ctxFactory.getBlueGreenContext(
+                        bgDeployment,
+                        josdkContext,
+                        currentState == INITIALIZING_BLUE
+                                ? null
+                                : FlinkBlueGreenDeployments.fromSecondaryResources(josdkContext));
 
-            LOG.debug(
-                    "Processing state: {} for deployment: {}",
-                    currentState,
-                    context.getDeploymentName());
+        LOG.debug(
+                "Processing state: {} for deployment: {}",
+                currentState,
+                context.getDeploymentName());
 
-            BlueGreenStateHandler handler = handlerRegistry.getHandler(currentState);
-            UpdateControl<FlinkBlueGreenDeployment> updateControl = handler.handle(context);
-            statusRecorder.patchAndCacheStatus(bgDeployment, josdkContext.getClient());
-            return updateControl;
+        BlueGreenStateHandler handler = handlerRegistry.getHandler(currentState);
+        UpdateControl<FlinkBlueGreenDeployment> updateControl = handler.handle(context);
+
+        if (!deploymentStatus.equals(previousStatus)) {
+            deploymentStatus.setLastReconciledTimestamp(Instant.now().toString());
         }
+        statusRecorder.patchAndCacheStatus(bgDeployment, josdkContext.getClient());
+        return updateControl;
     }
 }

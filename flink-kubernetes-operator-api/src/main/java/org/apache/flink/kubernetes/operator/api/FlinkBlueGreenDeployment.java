@@ -38,4 +38,10 @@ import io.fabric8.kubernetes.model.annotation.Version;
 @ShortNames({"flinkbgdep"})
 public class FlinkBlueGreenDeployment
         extends CustomResource<FlinkBlueGreenDeploymentSpec, FlinkBlueGreenDeploymentStatus>
-        implements Namespaced {}
+        implements Namespaced {
+
+    @Override
+    protected FlinkBlueGreenDeploymentStatus initStatus() {
+        return new FlinkBlueGreenDeploymentStatus();
+    }
+}

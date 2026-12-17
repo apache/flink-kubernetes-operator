@@ -92,7 +92,6 @@ public class BlueGreenUtils {
         FlinkBlueGreenDeploymentStatus deploymentStatus = context.getDeploymentStatus();
         deploymentStatus.setLastReconciledSpec(
                 SpecUtils.writeSpecAsJSON(context.getBgDeployment().getSpec(), "spec"));
-        deploymentStatus.setLastReconciledTimestamp(Instant.now().toString());
     }
 
     public static void revertToLastSpec(BlueGreenContext context) {

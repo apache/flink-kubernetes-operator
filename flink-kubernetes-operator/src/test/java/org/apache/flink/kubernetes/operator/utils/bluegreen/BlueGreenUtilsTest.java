@@ -255,6 +255,6 @@ public class BlueGreenUtilsTest {
         status.setLastReconciledSpec(SpecUtils.writeSpecAsJSON(bgDeployment.getSpec(), "spec"));
         bgDeployment.setStatus(status);
 
-        return new BlueGreenContext(bgDeployment, status, null, null, null);
+        return new BlueGreenContext(bgDeployment, null, null, null);
     }
 }
