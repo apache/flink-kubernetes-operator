@@ -63,6 +63,9 @@ public class FlinkDeploymentStatus extends CommonStatus<FlinkDeploymentSpec> {
     private FlinkDeploymentReconciliationStatus reconciliationStatus =
             new FlinkDeploymentReconciliationStatus();
 
+    /** Whether the operator may need to remove an HTTPRoute after the spec is cleared. */
+    private Boolean httpRouteManaged;
+
     /** Information about the TaskManagers for the scale subresource. */
     private TaskManagerInfo taskManager;
 

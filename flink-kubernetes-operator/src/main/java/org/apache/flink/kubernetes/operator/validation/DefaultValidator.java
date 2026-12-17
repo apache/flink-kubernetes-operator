@@ -49,6 +49,7 @@ import org.apache.flink.kubernetes.operator.config.FlinkConfigManager;
 import org.apache.flink.kubernetes.operator.config.KubernetesOperatorConfigOptions;
 import org.apache.flink.kubernetes.operator.exception.ReconciliationException;
 import org.apache.flink.kubernetes.operator.utils.FlinkStateSnapshotUtils;
+import org.apache.flink.kubernetes.operator.utils.HttpRouteUtils;
 import org.apache.flink.kubernetes.operator.utils.IngressUtils;
 import org.apache.flink.kubernetes.operator.utils.JarUriValidationUtils;
 import org.apache.flink.kubernetes.operator.utils.ResourceConfigUtils;
@@ -81,6 +82,11 @@ public class DefaultValidator implements FlinkResourceValidator {
 
     private static final Pattern DEPLOYMENT_NAME_PATTERN =
             Pattern.compile("[a-z]([-a-z\\d]{0,43}[a-z\\d])?");
+    private static final String DNS_LABEL = "[a-z0-9](?:[-a-z0-9]{0,61}[a-z0-9])?";
+    private static final Pattern DNS_NAME =
+            Pattern.compile(DNS_LABEL + "(?:\\." + DNS_LABEL + ")*");
+    private static final Pattern HTTP_ROUTE_PATH =
+            Pattern.compile("/[-a-zA-Z0-9/._~%!$&'()*+,;=:@]*");
     private static final String[] FORBIDDEN_CONF_KEYS =
             new String[] {
                 KubernetesConfigOptions.NAMESPACE.key(),
@@ -118,6 +124,7 @@ public class DefaultValidator implements FlinkResourceValidator {
                         spec.getIngress(),
                         deployment.getMetadata().getName(),
                         deployment.getMetadata().getNamespace()),
+                validateHttpRoute(deployment),
                 validateLogConfig(spec.getLogConfiguration()),
                 validateJobSpec(
                         spec.getJob(),
@@ -197,6 +204,54 @@ public class DefaultValidator implements FlinkResourceValidator {
         }
 
         return Optional.empty();
+    }
+
+    private Optional<String> validateHttpRoute(FlinkDeployment deployment) {
+        final var route = HttpRouteUtils.getHttpRouteSpec(deployment);
+        if (route == null) {
+            return Optional.empty();
+        }
+        final var parents = route.getParentRefs();
+        if (parents == null || parents.isEmpty() || parents.size() > 32) {
+            return Optional.of("spec.httpRoute.parentRefs must contain 1 to 32 Gateway references");
+        }
+        for (final var parent : parents) {
+            if (parent == null || !validDnsName(parent.getName())) {
+                return Optional.of("spec.httpRoute.parentRefs requires a valid Gateway name");
+            }
+            if (parent.getNamespace() != null && !parent.getNamespace().matches(DNS_LABEL)) {
+                return Optional.of("Invalid spec.httpRoute.parentRefs namespace");
+            }
+            if (parent.getSectionName() != null && !validDnsName(parent.getSectionName())) {
+                return Optional.of("Invalid spec.httpRoute.parentRefs sectionName");
+            }
+        }
+
+        final var meta = deployment.getMetadata();
+        if (route.getPathPrefix() != null) {
+            final var path = HttpRouteUtils.substitute(route.getPathPrefix(), meta);
+            if (path.length() > 1024
+                    || !HTTP_ROUTE_PATH.matcher(path).matches()
+                    || path.contains("//")
+                    || path.matches(".*/\\.{1,2}(/.*)?")
+                    || path.matches(".*%2[fF].*")) {
+                return Optional.of("spec.httpRoute.pathPrefix must be a valid absolute path");
+            }
+        }
+        if (route.getHostnames() != null) {
+            for (final var template : route.getHostnames()) {
+                final var host = template == null ? "" : HttpRouteUtils.substitute(template, meta);
+                if (host.length() > 253
+                        || !validDnsName(host.startsWith("*.") ? host.substring(2) : host)) {
+                    return Optional.of("Invalid spec.httpRoute.hostnames entry");
+                }
+            }
+        }
+        return Optional.empty();
+    }
+
+    private static boolean validDnsName(String value) {
+        return value != null && value.length() <= 253 && DNS_NAME.matcher(value).matches();
     }
 
     private Optional<String> validateFlinkDeploymentConfig(Map<String, String> confMap) {

@@ -110,6 +110,7 @@ This serves as a full reference for the FlinkDeployment, FlinkSessionJob, FlinkS
 | serviceAccount | java.lang.String | Kubernetes service used by the Flink deployment. |
 | flinkVersion | org.apache.flink.kubernetes.operator.api.spec.FlinkVersion | Flink image version. |
 | ingress | org.apache.flink.kubernetes.operator.api.spec.IngressSpec | Ingress specs. |
+| httpRoute | org.apache.flink.kubernetes.operator.api.spec.HttpRouteSpec | Optional Gateway API HTTPRoute for the JobManager REST service. |
 | podTemplate | io.fabric8.kubernetes.api.model.PodTemplateSpec | Base pod template for job and task manager pods. Can be overridden by the jobManager and taskManager pod templates. |
 | jobManager | org.apache.flink.kubernetes.operator.api.spec.JobManagerSpec | JobManager specs. |
 | taskManager | org.apache.flink.kubernetes.operator.api.spec.TaskManagerSpec | TaskManager specs. |
@@ -170,6 +171,31 @@ This serves as a full reference for the FlinkDeployment, FlinkSessionJob, FlinkS
 | v2_2 |  |
 | v2_3 |  |
 | v2_4 |  |
+
+### HttpRouteSpec
+**Class**: org.apache.flink.kubernetes.operator.api.spec.HttpRouteSpec
+
+**Description**: Gateway API HTTPRoute spec for exposing the Flink REST/UI endpoint.
+
+| Parameter | Type | Docs |
+| ----------| ---- | ---- |
+| parentRefs | @io.fabric8.generator.annotation.Size(min=1L, max=32L) java.util.List<org.apache.flink.kubernetes.operator.api.spec.HttpRouteSpec.ParentReference> | Gateways to which the route should attach. |
+| hostnames | java.util.List<java.lang.String> | Hostnames for the route. Supports {{name}} and {{namespace}} placeholders. |
+| pathPrefix | java.lang.String | Optional path prefix. Supports {{name}} and {{namespace}}. Defaults to "/". |
+| rewritePrefix | java.lang.Boolean | Rewrite a non-root path prefix to "/" before forwarding. Defaults to true. |
+| annotations | java.util.Map<java.lang.String,java.lang.String> | Route annotations. |
+| labels | java.util.Map<java.lang.String,java.lang.String> | Route labels. |
+
+### ParentReference
+**Class**: org.apache.flink.kubernetes.operator.api.spec.HttpRouteSpec.ParentReference
+
+**Description**: Reference to an existing Gateway and optionally one of its listeners.
+
+| Parameter | Type | Docs |
+| ----------| ---- | ---- |
+| name | java.lang.String | Gateway name. |
+| namespace | java.lang.String | Gateway namespace. Defaults to the FlinkDeployment namespace. |
+| sectionName | java.lang.String | Gateway listener name. Defaults to all compatible listeners. |
 
 ### IngressSpec
 **Class**: org.apache.flink.kubernetes.operator.api.spec.IngressSpec
@@ -398,6 +424,7 @@ This serves as a full reference for the FlinkDeployment, FlinkSessionJob, FlinkS
 | clusterInfo | java.util.Map<java.lang.String,java.lang.String> | Information from running clusters. |
 | jobManagerDeploymentStatus | org.apache.flink.kubernetes.operator.api.status.JobManagerDeploymentStatus | Last observed status of the JobManager deployment. |
 | reconciliationStatus | org.apache.flink.kubernetes.operator.api.status.FlinkDeploymentReconciliationStatus | Status of the last reconcile operation. |
+| httpRouteManaged | java.lang.Boolean | Whether the operator may need to remove an HTTPRoute after the spec is cleared. |
 | taskManager | org.apache.flink.kubernetes.operator.api.status.TaskManagerInfo | Information about the TaskManagers for the scale subresource. |
 | conditions | java.util.List<io.fabric8.kubernetes.api.model.Condition> | Condition of the CR . |
 

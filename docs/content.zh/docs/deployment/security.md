@@ -30,7 +30,7 @@ The operator's security surface spans what the operator is allowed to do in the 
 
 The Helm chart creates two separate service accounts, one for the operator itself and one for the Flink jobs it deploys, each bound to roles with only the permissions its side needs. The scope of these roles follows the installation: cluster-wide by default, narrowed to the watched namespaces when `watchNamespaces` is set. The resources, bindings, and scoping rules are described under [RBAC]({{< ref "docs/deployment/helm/rbac" >}}).
 
-The chart's default roles cover everything the operator does out of the box, with one opt-in exception: the autoscaler's cluster capacity check (`kubernetes.operator.cluster.resource-view.refresh-interval`), described under [Scaling Execution Guards]({{< ref "docs/managing/autoscaler#scaling-execution-guards" >}}), simulates upcoming scale-ups against the cluster's free resources and needs three reads beyond the defaults. Listing the nodes is covered by the chart's optional `rbac.nodesRule.create`, while node usage (the `metrics.k8s.io` API) and the Cluster Autoscaler status ConfigMap in `kube-system` need rules added by the installation. Missing permissions never break scaling: the check disables itself with a warning in the operator log.
+The chart's default roles cover everything the operator does out of the box, with optional grants for [HTTPRoute management]({{< ref "docs/custom-resource/http-route" >}}) and the autoscaler. The autoscaler's cluster capacity check (`kubernetes.operator.cluster.resource-view.refresh-interval`), described under [Scaling Execution Guards]({{< ref "docs/managing/autoscaler#scaling-execution-guards" >}}), simulates upcoming scale-ups against the cluster's free resources and needs three reads beyond the defaults. Listing the nodes is covered by the chart's optional `rbac.nodesRule.create`, while node usage (the `metrics.k8s.io` API) and the Cluster Autoscaler status ConfigMap in `kube-system` need rules added by the installation. Missing permissions never break scaling: the check disables itself with a warning in the operator log.
 
 ## Pod Security
 
@@ -56,7 +56,7 @@ The password for both stores is read from the secret referenced by `tls.secretKe
 
 ## Flink Web UI Exposure
 
-By default the Flink REST endpoint, which also serves the Web UI, is only reachable inside the cluster. Exposing it externally is an explicit choice, either through Flink's [service expose types](https://nightlies.apache.org/flink/flink-docs-master/docs/deployment/resource-providers/native_kubernetes/#accessing-flinks-web-ui) (`kubernetes.rest-service.exposed.type`) or through the Ingress entries the operator generates per resource. The Ingress path carries standard Kubernetes TLS through `spec.ingress.tls`, covered under [Ingress]({{< ref "docs/custom-resource/ingress" >}}).
+By default the Flink REST endpoint, which also serves the Web UI, is only reachable inside the cluster. You can expose it through Flink's [service expose types](https://nightlies.apache.org/flink/flink-docs-master/docs/deployment/resource-providers/native_kubernetes/#accessing-flinks-web-ui) (`kubernetes.rest-service.exposed.type`), the Ingress entries the operator generates per resource, or a [Gateway API HTTPRoute]({{< ref "docs/custom-resource/http-route" >}}). The Ingress path carries standard Kubernetes TLS through `spec.ingress.tls`, covered under [Ingress]({{< ref "docs/custom-resource/ingress" >}}).
 
 ## Artifact Fetching
 

@@ -54,6 +54,42 @@ spec:
                 - "v2_3"
                 - "v2_4"
                 type: "string"
+              httpRoute:
+                properties:
+                  annotations:
+                    additionalProperties:
+                      type: "string"
+                    type: "object"
+                  hostnames:
+                    items:
+                      type: "string"
+                    type: "array"
+                  labels:
+                    additionalProperties:
+                      type: "string"
+                    type: "object"
+                  parentRefs:
+                    items:
+                      properties:
+                        name:
+                          type: "string"
+                        namespace:
+                          type: "string"
+                        sectionName:
+                          type: "string"
+                      required:
+                      - "name"
+                      type: "object"
+                    maxItems: 32
+                    minItems: 1
+                    type: "array"
+                  pathPrefix:
+                    type: "string"
+                  rewritePrefix:
+                    type: "boolean"
+                required:
+                - "parentRefs"
+                type: "object"
               image:
                 type: "string"
               imagePullPolicy:
@@ -11375,6 +11411,8 @@ spec:
                 type: "array"
               error:
                 type: "string"
+              httpRouteManaged:
+                type: "boolean"
               jobManagerDeploymentStatus:
                 enum:
                 - "DEPLOYED_NOT_READY"

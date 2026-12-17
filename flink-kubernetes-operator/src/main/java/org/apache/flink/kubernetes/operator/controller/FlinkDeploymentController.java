@@ -35,6 +35,7 @@ import org.apache.flink.kubernetes.operator.service.FlinkResourceContextFactory;
 import org.apache.flink.kubernetes.operator.utils.EventRecorder;
 import org.apache.flink.kubernetes.operator.utils.EventSourceUtils;
 import org.apache.flink.kubernetes.operator.utils.ExceptionUtils;
+import org.apache.flink.kubernetes.operator.utils.HttpRouteUtils;
 import org.apache.flink.kubernetes.operator.utils.StatusRecorder;
 import org.apache.flink.kubernetes.operator.utils.ValidatorUtils;
 
@@ -150,13 +151,20 @@ public class FlinkDeploymentController
 
         try {
             observerFactory.getOrCreate(flinkApp).observe(ctx);
-            if (!validateDeployment(ctx)) {
+            final var validationError = validateDeployment(ctx);
+            if (validationError.isPresent()
+                    && !ReconciliationUtils.applyValidationErrorAndResetSpec(
+                            ctx, validationError.get())) {
                 statusRecorder.patchAndCacheStatus(flinkApp, ctx.getKubernetesClient());
                 return ReconciliationUtils.toUpdateControl(
                         ctx.getOperatorConfig(), flinkApp, previousDeployment, false);
             }
             statusRecorder.patchAndCacheStatus(flinkApp, ctx.getKubernetesClient());
             reconcilerFactory.getOrCreate(flinkApp).reconcile(ctx);
+            // Rollback and validation can replace the spec used for Flink reconciliation.
+            if (validationError.isEmpty()) {
+                HttpRouteUtils.reconcileHttpRoute(ctx, previousDeployment, statusRecorder);
+            }
         } catch (UpgradeFailureException ufe) {
             ReconciliationUtils.updateForReconciliationError(ctx, ufe);
             triggerErrorEvent(ctx, ufe, ufe.getReason());
@@ -214,7 +222,7 @@ public class FlinkDeploymentController
         return ReconciliationUtils.toErrorStatusUpdateControl(ctx, e, statusRecorder);
     }
 
-    private boolean validateDeployment(FlinkResourceContext<FlinkDeployment> ctx) {
+    private Optional<String> validateDeployment(FlinkResourceContext<FlinkDeployment> ctx) {
         var deployment = ctx.getResource();
         for (FlinkResourceValidator validator : validators) {
             Optional<String> validationError = validator.validateDeployment(deployment);
@@ -226,10 +234,9 @@ public class FlinkDeploymentController
                         EventRecorder.Component.Operator,
                         validationError.get(),
                         ctx.getKubernetesClient());
-                return ReconciliationUtils.applyValidationErrorAndResetSpec(
-                        ctx, validationError.get());
+                return validationError;
             }
         }
-        return true;
+        return Optional.empty();
     }
 }

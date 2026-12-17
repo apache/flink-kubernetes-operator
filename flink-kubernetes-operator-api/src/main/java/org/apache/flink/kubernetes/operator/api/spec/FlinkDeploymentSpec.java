@@ -18,6 +18,8 @@
 package org.apache.flink.kubernetes.operator.api.spec;
 
 import org.apache.flink.annotation.Experimental;
+import org.apache.flink.kubernetes.operator.api.diff.DiffType;
+import org.apache.flink.kubernetes.operator.api.diff.SpecDiff;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import io.fabric8.crd.generator.annotation.SchemaFrom;
@@ -56,6 +58,10 @@ public class FlinkDeploymentSpec extends AbstractFlinkSpec {
 
     /** Ingress specs. */
     private IngressSpec ingress;
+
+    /** Optional Gateway API HTTPRoute for the JobManager REST service. */
+    @SpecDiff(DiffType.IGNORE)
+    private HttpRouteSpec httpRoute;
 
     /**
      * Base pod template for job and task manager pods. Can be overridden by the jobManager and

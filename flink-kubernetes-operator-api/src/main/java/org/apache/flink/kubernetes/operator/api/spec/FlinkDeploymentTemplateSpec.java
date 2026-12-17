@@ -19,6 +19,7 @@ package org.apache.flink.kubernetes.operator.api.spec;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import io.fabric8.generator.annotation.ValidationRule;
 import io.fabric8.kubernetes.api.model.ObjectMeta;
 import lombok.AllArgsConstructor;
 import lombok.Data;
@@ -39,6 +40,10 @@ public class FlinkDeploymentTemplateSpec {
     private ObjectMeta metadata;
 
     @JsonProperty("spec")
+    @ValidationRule(
+            value = "!has(self.httpRoute)",
+            message =
+                    "spec.template.spec.httpRoute cannot expose individual blue/green deployments")
     private FlinkDeploymentSpec spec;
 
     @JsonIgnore

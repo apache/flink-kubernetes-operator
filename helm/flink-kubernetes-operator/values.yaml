@@ -46,6 +46,9 @@ rbac:
   # Set create to true if you are using NodePort type.
   nodesRule:
     create: false
+  # Allow FlinkDeployment to manage Gateway API HTTPRoutes.
+  httpRouteRule:
+    create: false
   operatorRole:
     create: true
     name: "flink-operator"
