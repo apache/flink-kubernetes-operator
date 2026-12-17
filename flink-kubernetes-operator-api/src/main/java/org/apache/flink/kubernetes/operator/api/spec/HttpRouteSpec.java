@@ -45,6 +45,7 @@ public class HttpRouteSpec {
     private List<ParentReference> parentRefs;
 
     /** Hostnames for the route. Supports {{name}} and {{namespace}} placeholders. */
+    @Size(max = 16)
     private List<String> hostnames;
 
     /** Optional path prefix. Supports {{name}} and {{namespace}}. Defaults to "/". */

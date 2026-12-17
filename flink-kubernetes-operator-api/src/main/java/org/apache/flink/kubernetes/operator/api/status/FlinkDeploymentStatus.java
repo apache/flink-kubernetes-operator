@@ -72,6 +72,22 @@ public class FlinkDeploymentStatus extends CommonStatus<FlinkDeploymentSpec> {
     /** Condition of the CR . */
     private List<Condition> conditions = new ArrayList<>();
 
+    /** Preserves the constructor available before HTTPRoute support. */
+    public FlinkDeploymentStatus(
+            Map<String, String> clusterInfo,
+            JobManagerDeploymentStatus jobManagerDeploymentStatus,
+            FlinkDeploymentReconciliationStatus reconciliationStatus,
+            TaskManagerInfo taskManager,
+            List<Condition> conditions) {
+        this(
+                clusterInfo,
+                jobManagerDeploymentStatus,
+                reconciliationStatus,
+                null,
+                taskManager,
+                conditions);
+    }
+
     @JsonIgnore
     @Override
     public boolean isJobCancellable() {

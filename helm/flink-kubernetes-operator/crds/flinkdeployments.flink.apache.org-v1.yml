@@ -63,6 +63,7 @@ spec:
                   hostnames:
                     items:
                       type: "string"
+                    maxItems: 16
                     type: "array"
                   labels:
                     additionalProperties:

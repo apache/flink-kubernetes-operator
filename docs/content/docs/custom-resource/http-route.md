@@ -29,8 +29,8 @@ Deployments that have never set this field require no Gateway API resources or p
 [Ingress]({{< ref "docs/custom-resource/ingress" >}}) continues to work independently.
 
 This field is for `FlinkDeployment` resources outside a blue/green rollout.
-The blue/green CRD rejects `spec.template.spec.httpRoute` because exposing both child deployments would send traffic to the candidate before cutover.
-With older CRDs, the operator ignores this field on blue/green children and removes any route it previously managed for the child.
+On Kubernetes clusters that enforce CRD CEL validation, the blue/green CRD rejects `spec.template.spec.httpRoute` because exposing both child deployments would send traffic to the candidate before cutover.
+On clusters that do not enforce CEL validation, or with older CRDs, the operator ignores this field on blue/green children and removes any route it previously managed for the child.
 
 ## Prerequisites
 

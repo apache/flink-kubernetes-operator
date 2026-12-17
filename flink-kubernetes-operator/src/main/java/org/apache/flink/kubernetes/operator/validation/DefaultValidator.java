@@ -68,6 +68,8 @@ import javax.annotation.Nullable;
 
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -215,6 +217,7 @@ public class DefaultValidator implements FlinkResourceValidator {
         if (parents == null || parents.isEmpty() || parents.size() > 32) {
             return Optional.of("spec.httpRoute.parentRefs must contain 1 to 32 Gateway references");
         }
+        final Map<List<String>, Set<String>> sectionsByGateway = new HashMap<>();
         for (final var parent : parents) {
             if (parent == null || !validDnsName(parent.getName())) {
                 return Optional.of("spec.httpRoute.parentRefs requires a valid Gateway name");
@@ -225,6 +228,19 @@ public class DefaultValidator implements FlinkResourceValidator {
             if (parent.getSectionName() != null && !validDnsName(parent.getSectionName())) {
                 return Optional.of("Invalid spec.httpRoute.parentRefs sectionName");
             }
+            final var namespace =
+                    parent.getNamespace() == null
+                            ? deployment.getMetadata().getNamespace()
+                            : parent.getNamespace();
+            final var key = java.util.Arrays.asList(namespace, parent.getName());
+            final var sections = sectionsByGateway.computeIfAbsent(key, ignored -> new HashSet<>());
+            final var section = parent.getSectionName();
+            if (sections.contains(section)
+                    || (!sections.isEmpty() && (section == null || sections.contains(null)))) {
+                return Optional.of(
+                        "spec.httpRoute.parentRefs contains duplicate or overlapping Gateway references");
+            }
+            sections.add(section);
         }
 
         final var meta = deployment.getMetadata();
@@ -239,6 +255,9 @@ public class DefaultValidator implements FlinkResourceValidator {
             }
         }
         if (route.getHostnames() != null) {
+            if (route.getHostnames().size() > 16) {
+                return Optional.of("spec.httpRoute.hostnames must contain at most 16 entries");
+            }
             for (final var template : route.getHostnames()) {
                 final var host = template == null ? "" : HttpRouteUtils.substitute(template, meta);
                 if (host.length() > 253

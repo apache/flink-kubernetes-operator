@@ -84,4 +84,30 @@ public class FlinkDeploymentSpec extends AbstractFlinkSpec {
 
     /** Deployment mode of the Flink cluster, native or standalone. */
     private KubernetesDeploymentMode mode;
+
+    /** Preserves the constructor available before HTTPRoute support. */
+    public FlinkDeploymentSpec(
+            String image,
+            String imagePullPolicy,
+            String serviceAccount,
+            FlinkVersion flinkVersion,
+            IngressSpec ingress,
+            PodTemplateSpec podTemplate,
+            JobManagerSpec jobManager,
+            TaskManagerSpec taskManager,
+            Map<String, String> logConfiguration,
+            KubernetesDeploymentMode mode) {
+        this(
+                image,
+                imagePullPolicy,
+                serviceAccount,
+                flinkVersion,
+                ingress,
+                null,
+                podTemplate,
+                jobManager,
+                taskManager,
+                logConfiguration,
+                mode);
+    }
 }

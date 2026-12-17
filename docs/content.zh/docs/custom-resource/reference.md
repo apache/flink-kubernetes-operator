@@ -180,7 +180,7 @@ This serves as a full reference for the FlinkDeployment, FlinkSessionJob, FlinkS
 | Parameter | Type | Docs |
 | ----------| ---- | ---- |
 | parentRefs | @io.fabric8.generator.annotation.Size(min=1L, max=32L) java.util.List<org.apache.flink.kubernetes.operator.api.spec.HttpRouteSpec.ParentReference> | Gateways to which the route should attach. |
-| hostnames | java.util.List<java.lang.String> | Hostnames for the route. Supports {{name}} and {{namespace}} placeholders. |
+| hostnames | @io.fabric8.generator.annotation.Size(max=16L) java.util.List<java.lang.String> | Hostnames for the route. Supports {{name}} and {{namespace}} placeholders. |
 | pathPrefix | java.lang.String | Optional path prefix. Supports {{name}} and {{namespace}}. Defaults to "/". |
 | rewritePrefix | java.lang.Boolean | Rewrite a non-root path prefix to "/" before forwarding. Defaults to true. |
 | annotations | java.util.Map<java.lang.String,java.lang.String> | Route annotations. |

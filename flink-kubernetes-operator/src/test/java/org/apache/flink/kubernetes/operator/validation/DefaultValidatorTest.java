@@ -34,6 +34,7 @@ import org.apache.flink.kubernetes.operator.api.FlinkStateSnapshot;
 import org.apache.flink.kubernetes.operator.api.spec.CheckpointSpec;
 import org.apache.flink.kubernetes.operator.api.spec.FlinkDeploymentSpec;
 import org.apache.flink.kubernetes.operator.api.spec.FlinkVersion;
+import org.apache.flink.kubernetes.operator.api.spec.HttpRouteSpec;
 import org.apache.flink.kubernetes.operator.api.spec.IngressSpec;
 import org.apache.flink.kubernetes.operator.api.spec.JobKind;
 import org.apache.flink.kubernetes.operator.api.spec.JobReference;
@@ -83,6 +84,55 @@ public class DefaultValidatorTest {
 
     private final DefaultValidator validator =
             new DefaultValidator(new FlinkConfigManager(new Configuration()));
+
+    @Test
+    public void testHttpRouteGatewayConstraints() {
+        final var deployment = TestUtils.buildApplicationCluster();
+        final var route = new HttpRouteSpec();
+        final var parent = new HttpRouteSpec.ParentReference("gateway", null, "web");
+        route.setParentRefs(List.of(parent));
+        deployment.getSpec().setHttpRoute(route);
+        route.setHostnames(java.util.Collections.nCopies(16, "example.com"));
+        org.assertj.core.api.Assertions.assertThat(validator.validateDeployment(deployment))
+                .isEmpty();
+        route.setHostnames(java.util.Collections.nCopies(17, "example.com"));
+        org.assertj.core.api.Assertions.assertThat(validator.validateDeployment(deployment))
+                .hasValueSatisfying(
+                        value ->
+                                org.assertj.core.api.Assertions.assertThat(value)
+                                        .contains("hostnames"));
+        route.setHostnames(null);
+        final var namespace = deployment.getMetadata().getNamespace();
+        route.setParentRefs(
+                List.of(parent, new HttpRouteSpec.ParentReference("gateway", namespace, "web")));
+        org.assertj.core.api.Assertions.assertThat(validator.validateDeployment(deployment))
+                .hasValueSatisfying(
+                        value ->
+                                org.assertj.core.api.Assertions.assertThat(value)
+                                        .contains("parentRefs"));
+        route.setParentRefs(
+                List.of(parent, new HttpRouteSpec.ParentReference("gateway", namespace, null)));
+        org.assertj.core.api.Assertions.assertThat(validator.validateDeployment(deployment))
+                .hasValueSatisfying(
+                        value ->
+                                org.assertj.core.api.Assertions.assertThat(value)
+                                        .contains("parentRefs"));
+        route.setParentRefs(
+                List.of(new HttpRouteSpec.ParentReference("gateway", null, null), parent));
+        org.assertj.core.api.Assertions.assertThat(validator.validateDeployment(deployment))
+                .hasValueSatisfying(
+                        value ->
+                                org.assertj.core.api.Assertions.assertThat(value)
+                                        .contains("parentRefs"));
+        route.setParentRefs(
+                List.of(parent, new HttpRouteSpec.ParentReference("gateway", namespace, "other")));
+        org.assertj.core.api.Assertions.assertThat(validator.validateDeployment(deployment))
+                .isEmpty();
+        route.setParentRefs(
+                List.of(parent, new HttpRouteSpec.ParentReference("gateway", "other", null)));
+        org.assertj.core.api.Assertions.assertThat(validator.validateDeployment(deployment))
+                .isEmpty();
+    }
 
     @Test
     public void testValidationWithoutDefaultConfig() {
