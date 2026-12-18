@@ -18,6 +18,7 @@
 package org.apache.flink.kubernetes.operator.controller;
 
 import org.apache.flink.kubernetes.operator.api.FlinkBlueGreenDeployment;
+import org.apache.flink.kubernetes.operator.api.FlinkDeployment;
 import org.apache.flink.kubernetes.operator.api.status.FlinkBlueGreenDeploymentState;
 import org.apache.flink.kubernetes.operator.api.status.FlinkBlueGreenDeploymentStatus;
 import org.apache.flink.kubernetes.operator.config.FlinkConfigManager;
@@ -30,8 +31,10 @@ import org.apache.flink.kubernetes.operator.service.FlinkResourceContextFactory;
 import org.apache.flink.kubernetes.operator.utils.EventSourceUtils;
 import org.apache.flink.kubernetes.operator.utils.StatusRecorder;
 
+import io.javaoperatorsdk.operator.api.reconciler.Cleaner;
 import io.javaoperatorsdk.operator.api.reconciler.Context;
 import io.javaoperatorsdk.operator.api.reconciler.ControllerConfiguration;
+import io.javaoperatorsdk.operator.api.reconciler.DeleteControl;
 import io.javaoperatorsdk.operator.api.reconciler.EventSourceContext;
 import io.javaoperatorsdk.operator.api.reconciler.Reconciler;
 import io.javaoperatorsdk.operator.api.reconciler.UpdateControl;
@@ -43,6 +46,8 @@ import java.util.ArrayList;
 import java.util.List;
 
 import static org.apache.flink.kubernetes.operator.api.status.FlinkBlueGreenDeploymentState.INITIALIZING_BLUE;
+import static org.apache.flink.kubernetes.operator.controller.bluegreen.BlueGreenKubernetesService.deleteFlinkDeployment;
+import static org.apache.flink.kubernetes.operator.utils.bluegreen.BlueGreenUtils.getReconciliationReschedInterval;
 
 /**
  * Controller that runs the main reconcile loop for Flink Blue/Green deployments.
@@ -70,9 +75,15 @@ import static org.apache.flink.kubernetes.operator.api.status.FlinkBlueGreenDepl
  *   <li>The handler invokes {@link BlueGreenDeploymentService} operations.
  *   <li>Return an {@link UpdateControl} with the next reconciliation schedule.
  * </ol>
+ *
+ * <h2>Deletion</h2>
+ *
+ * <p>{@link #cleanup(FlinkBlueGreenDeployment, Context)} deletes the child deployments and keeps
+ * the finalizer until they are gone, then drops the metrics and the cached status of the resource.
  */
 @ControllerConfiguration
-public class FlinkBlueGreenDeploymentController implements Reconciler<FlinkBlueGreenDeployment> {
+public class FlinkBlueGreenDeploymentController
+        implements Reconciler<FlinkBlueGreenDeployment>, Cleaner<FlinkBlueGreenDeployment> {
 
     private static final Logger LOG =
             LoggerFactory.getLogger(FlinkBlueGreenDeploymentController.class);
@@ -103,6 +114,40 @@ public class FlinkBlueGreenDeploymentController implements Reconciler<FlinkBlueG
             eventSources.add(EventSourceUtils.getBlueGreenIngressInformerEventSource(context));
         }
         return eventSources;
+    }
+
+    @Override
+    public DeleteControl cleanup(
+            FlinkBlueGreenDeployment bgDeployment, Context<FlinkBlueGreenDeployment> josdkContext) {
+        if (CanaryResourceManager.isCanaryResource(bgDeployment)) {
+            return DeleteControl.defaultDelete();
+        }
+
+        var children =
+                josdkContext.getSecondaryResources(FlinkDeployment.class).stream()
+                        .filter(child -> child.hasOwnerReferenceFor(bgDeployment))
+                        .toList();
+
+        if (children.isEmpty()) {
+            statusRecorder.cleanupForDeletion(bgDeployment);
+            return DeleteControl.defaultDelete();
+        }
+
+        var context =
+                ctxFactory.getBlueGreenContext(
+                        bgDeployment, bgDeployment.getStatus(), josdkContext, null);
+        for (FlinkDeployment child : children) {
+            if (!child.isMarkedForDeletion()) {
+                LOG.info("Deleting FlinkDeployment '{}'", child.getMetadata().getName());
+                deleteFlinkDeployment(child, context);
+            }
+        }
+        LOG.info(
+                "Waiting for {} FlinkDeployment(s) of '{}' to be deleted",
+                children.size(),
+                bgDeployment.getMetadata().getName());
+        return DeleteControl.noFinalizerRemoval()
+                .rescheduleAfter(getReconciliationReschedInterval(context));
     }
 
     @Override

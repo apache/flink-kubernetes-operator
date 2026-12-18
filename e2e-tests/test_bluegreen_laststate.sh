@@ -71,7 +71,7 @@ green_initialSavepointPath=$(kubectl get -oyaml $GREEN_APPLICATION_IDENTIFIER | 
 echo "Deleting test B/G resources" $BG_CLUSTER_ID
 kubectl delete flinkbluegreendeployments/$BG_CLUSTER_ID &
 echo "Waiting for deployment to be deleted..."
-kubectl wait --for=delete flinkbluegreendeployments/$BG_CLUSTER_ID
+kubectl wait --for=delete flinkbluegreendeployments/$BG_CLUSTER_ID --timeout=${TIMEOUT}s
 
 if [[ $green_initialSavepointPath == '/opt/flink/volume/flink-sp/savepoint-'* ]]; then
   echo 'Green deployment started from the expected initialSavepointPath:' $green_initialSavepointPath
