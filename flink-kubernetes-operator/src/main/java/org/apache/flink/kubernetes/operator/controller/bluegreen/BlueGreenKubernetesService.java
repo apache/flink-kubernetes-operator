@@ -24,7 +24,7 @@ import org.apache.flink.kubernetes.operator.api.spec.JobState;
 import org.apache.flink.kubernetes.operator.reconciler.ReconciliationUtils;
 
 import io.fabric8.kubernetes.api.model.ObjectMeta;
-import io.fabric8.kubernetes.api.model.OwnerReference;
+import io.fabric8.kubernetes.api.model.OwnerReferenceBuilder;
 import io.fabric8.kubernetes.api.model.StatusDetails;
 import io.fabric8.kubernetes.client.dsl.NonDeletingOperation;
 
@@ -45,13 +45,14 @@ public class BlueGreenKubernetesService {
         objectMeta.setNamespace(bgMeta.getNamespace());
         objectMeta.setOwnerReferences(
                 List.of(
-                        new OwnerReference(
-                                bgDeployment.getApiVersion(),
-                                true,
-                                false,
-                                bgDeployment.getKind(),
-                                bgMeta.getName(),
-                                bgMeta.getUid())));
+                        new OwnerReferenceBuilder()
+                                .withApiVersion(bgDeployment.getApiVersion())
+                                .withKind(bgDeployment.getKind())
+                                .withName(bgMeta.getName())
+                                .withUid(bgMeta.getUid())
+                                .withBlockOwnerDeletion(true)
+                                .withController(false)
+                                .build()));
         return objectMeta;
     }
 
@@ -86,15 +87,6 @@ public class BlueGreenKubernetesService {
         context.getJosdkContext()
                 .getClient()
                 .resource(nextDeployment)
-                .inNamespace(namespace)
-                .update();
-    }
-
-    public static void replaceFlinkBlueGreenDeployment(BlueGreenContext context) {
-        String namespace = context.getBgDeployment().getMetadata().getNamespace();
-        context.getJosdkContext()
-                .getClient()
-                .resource(context.getBgDeployment())
                 .inNamespace(namespace)
                 .update();
     }

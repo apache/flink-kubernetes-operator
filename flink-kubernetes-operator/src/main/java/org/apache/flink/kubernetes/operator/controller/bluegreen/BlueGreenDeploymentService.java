@@ -23,6 +23,7 @@ import org.apache.flink.kubernetes.operator.api.FlinkDeployment;
 import org.apache.flink.kubernetes.operator.api.bluegreen.BlueGreenDeploymentType;
 import org.apache.flink.kubernetes.operator.api.bluegreen.BlueGreenDiffType;
 import org.apache.flink.kubernetes.operator.api.lifecycle.ResourceLifecycleState;
+import org.apache.flink.kubernetes.operator.api.spec.JobState;
 import org.apache.flink.kubernetes.operator.api.status.FlinkBlueGreenDeploymentState;
 import org.apache.flink.kubernetes.operator.api.status.FlinkBlueGreenDeploymentStatus;
 import org.apache.flink.kubernetes.operator.api.status.Savepoint;
@@ -35,7 +36,6 @@ import org.apache.flink.kubernetes.operator.utils.IngressUtils;
 import org.apache.flink.kubernetes.operator.utils.bluegreen.BlueGreenUtils;
 import org.apache.flink.util.Preconditions;
 
-import io.fabric8.kubernetes.api.model.ObjectMeta;
 import io.javaoperatorsdk.operator.api.reconciler.UpdateControl;
 import lombok.AllArgsConstructor;
 import lombok.Getter;
@@ -55,7 +55,6 @@ import static org.apache.flink.kubernetes.operator.controller.bluegreen.BlueGree
 import static org.apache.flink.kubernetes.operator.utils.bluegreen.BlueGreenUtils.fetchSavepointInfo;
 import static org.apache.flink.kubernetes.operator.utils.bluegreen.BlueGreenUtils.getReconciliationReschedInterval;
 import static org.apache.flink.kubernetes.operator.utils.bluegreen.BlueGreenUtils.getSpecDiff;
-import static org.apache.flink.kubernetes.operator.utils.bluegreen.BlueGreenUtils.hasSpecChanged;
 import static org.apache.flink.kubernetes.operator.utils.bluegreen.BlueGreenUtils.instantStrToMillis;
 import static org.apache.flink.kubernetes.operator.utils.bluegreen.BlueGreenUtils.isSavepointRequired;
 import static org.apache.flink.kubernetes.operator.utils.bluegreen.BlueGreenUtils.millisToInstantStr;
@@ -87,15 +86,9 @@ public class BlueGreenDeploymentService {
             FlinkBlueGreenDeploymentState nextState,
             Savepoint lastCheckpoint,
             boolean isFirstDeployment) {
-        ObjectMeta bgMeta = context.getBgDeployment().getMetadata();
-
         FlinkDeployment flinkDeployment =
                 prepareFlinkDeployment(
-                        context,
-                        nextBlueGreenDeploymentType,
-                        lastCheckpoint,
-                        isFirstDeployment,
-                        bgMeta);
+                        context, nextBlueGreenDeploymentType, lastCheckpoint, isFirstDeployment);
 
         deployCluster(context, flinkDeployment);
 
@@ -226,9 +219,7 @@ public class BlueGreenDeploymentService {
             return false;
         }
         var job = deployment.getSpec().getJob();
-        return job != null
-                && job.getState()
-                        == org.apache.flink.kubernetes.operator.api.spec.JobState.SUSPENDED;
+        return job != null && job.getState() == JobState.SUSPENDED;
     }
 
     private UpdateControl<FlinkBlueGreenDeployment> patchFlinkDeployment(
@@ -414,7 +405,7 @@ public class BlueGreenDeploymentService {
     @Nonnull
     private static Savepoint getSavepointObject(
             FlinkResourceContext<FlinkDeployment> ctx, String savepointLocation) {
-        org.apache.flink.core.execution.SavepointFormatType coreSavepointFormatType =
+        var coreSavepointFormatType =
                 ctx.getObserveConfig()
                         .get(KubernetesOperatorConfigOptions.OPERATOR_SAVEPOINT_FORMAT_TYPE);
 
@@ -516,35 +507,29 @@ public class BlueGreenDeploymentService {
 
     private UpdateControl<FlinkBlueGreenDeployment> handleSpecChangesDuringTransition(
             BlueGreenContext context, BlueGreenDeploymentType currentBlueGreenDeploymentType) {
-        if (hasSpecChanged(context)) {
-            BlueGreenDiffType diffType = getSpecDiff(context);
+        BlueGreenDiffType diffType = getSpecDiff(context);
 
-            // Block SUSPEND during transition - wait for transition to complete first
-            if (diffType == BlueGreenDiffType.SUSPEND) {
-                LOG.info(
-                        "Suspend requested during transition for '{}'. "
-                                + "Waiting for transition to complete before processing suspend.",
-                        context.getBgDeployment().getMetadata().getName());
-                return null;
-            }
-
-            if (diffType != BlueGreenDiffType.IGNORE) {
-                setLastReconciledSpec(context);
-                var oppositeDeploymentType =
-                        context.getOppositeDeploymentType(currentBlueGreenDeploymentType);
-                LOG.info(
-                        "Patching FlinkDeployment '{}' during handleSpecChangesDuringTransition",
-                        context.getDeploymentByType(oppositeDeploymentType)
-                                .getMetadata()
-                                .getName());
-                return patchFlinkDeployment(
-                        context,
-                        oppositeDeploymentType,
-                        diffType != BlueGreenDiffType.SAVEPOINT_REDEPLOY);
-            }
+        if (diffType == BlueGreenDiffType.IGNORE) {
+            return null;
         }
 
-        return null;
+        // Block SUSPEND during transition - wait for transition to complete first
+        if (diffType == BlueGreenDiffType.SUSPEND) {
+            LOG.info(
+                    "Suspend requested during transition for '{}'. "
+                            + "Waiting for transition to complete before processing suspend.",
+                    context.getBgDeployment().getMetadata().getName());
+            return null;
+        }
+
+        setLastReconciledSpec(context);
+        var oppositeDeploymentType =
+                context.getOppositeDeploymentType(currentBlueGreenDeploymentType);
+        LOG.info(
+                "Patching FlinkDeployment '{}' during handleSpecChangesDuringTransition",
+                context.getDeploymentByType(oppositeDeploymentType).getMetadata().getName());
+        return patchFlinkDeployment(
+                context, oppositeDeploymentType, diffType != BlueGreenDiffType.SAVEPOINT_REDEPLOY);
     }
 
     private TransitionState determineTransitionState(
@@ -586,7 +571,6 @@ public class BlueGreenDeploymentService {
         var deploymentStatus = context.getDeploymentStatus();
 
         if (currentDeployment == null) {
-            deploymentStatus.setDeploymentReadyTimestamp(Instant.now().toString());
             return finalizeBlueGreenDeployment(context, nextState);
         }
 
@@ -847,7 +831,7 @@ public class BlueGreenDeploymentService {
             deploymentStatus.setError(null);
         }
 
-        deploymentStatus.setLastReconciledTimestamp(java.time.Instant.now().toString());
+        deploymentStatus.setLastReconciledTimestamp(Instant.now().toString());
         flinkBlueGreenDeployment.setStatus(deploymentStatus);
         return UpdateControl.patchStatus(flinkBlueGreenDeployment);
     }

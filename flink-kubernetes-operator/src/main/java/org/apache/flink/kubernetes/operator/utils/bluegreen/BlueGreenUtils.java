@@ -26,6 +26,7 @@ import org.apache.flink.kubernetes.operator.api.FlinkDeployment;
 import org.apache.flink.kubernetes.operator.api.bluegreen.BlueGreenDeploymentType;
 import org.apache.flink.kubernetes.operator.api.bluegreen.BlueGreenDiffType;
 import org.apache.flink.kubernetes.operator.api.spec.FlinkBlueGreenDeploymentSpec;
+import org.apache.flink.kubernetes.operator.api.spec.FlinkDeploymentSpec;
 import org.apache.flink.kubernetes.operator.api.spec.IngressSpec;
 import org.apache.flink.kubernetes.operator.api.spec.KubernetesDeploymentMode;
 import org.apache.flink.kubernetes.operator.api.spec.UpgradeMode;
@@ -52,7 +53,6 @@ import static org.apache.flink.kubernetes.operator.config.KubernetesOperatorConf
 import static org.apache.flink.kubernetes.operator.config.KubernetesOperatorConfigOptions.BLUEGREEN_DEPLOYMENT_DELETION_DELAY;
 import static org.apache.flink.kubernetes.operator.config.KubernetesOperatorConfigOptions.BLUEGREEN_RECONCILIATION_RESCHEDULING_INTERVAL;
 import static org.apache.flink.kubernetes.operator.controller.bluegreen.BlueGreenKubernetesService.getDependentObjectMeta;
-import static org.apache.flink.kubernetes.operator.controller.bluegreen.BlueGreenKubernetesService.replaceFlinkBlueGreenDeployment;
 
 /** Consolidated utility methods for Blue/Green deployment operations. */
 public class BlueGreenUtils {
@@ -93,16 +93,6 @@ public class BlueGreenUtils {
         deploymentStatus.setLastReconciledSpec(
                 SpecUtils.writeSpecAsJSON(context.getBgDeployment().getSpec(), "spec"));
         deploymentStatus.setLastReconciledTimestamp(Instant.now().toString());
-    }
-
-    public static void revertToLastSpec(BlueGreenContext context) {
-        context.getBgDeployment()
-                .setSpec(
-                        SpecUtils.readSpecFromJSON(
-                                context.getDeploymentStatus().getLastReconciledSpec(),
-                                "spec",
-                                FlinkBlueGreenDeploymentSpec.class));
-        replaceFlinkBlueGreenDeployment(context);
     }
 
     /**
@@ -314,28 +304,24 @@ public class BlueGreenUtils {
      * @param blueGreenDeploymentType the type of deployment (BLUE or GREEN)
      * @param lastCheckpoint the savepoint/checkpoint to restore from (can be null)
      * @param isFirstDeployment whether this is the initial deployment
-     * @param bgMeta the metadata of the parent Blue/Green deployment
      * @return configured FlinkDeployment ready for deployment
      */
     public static FlinkDeployment prepareFlinkDeployment(
             BlueGreenContext context,
             BlueGreenDeploymentType blueGreenDeploymentType,
             Savepoint lastCheckpoint,
-            boolean isFirstDeployment,
-            ObjectMeta bgMeta) {
+            boolean isFirstDeployment) {
         // Deployment
         FlinkDeployment flinkDeployment = new FlinkDeployment();
-        FlinkBlueGreenDeploymentSpec originalSpec = context.getBgDeployment().getSpec();
 
         String childDeploymentName =
-                bgMeta.getName() + "-" + blueGreenDeploymentType.toString().toLowerCase();
+                context.getDeploymentName()
+                        + "-"
+                        + blueGreenDeploymentType.toString().toLowerCase();
 
         // Create a deep copy of the spec to avoid mutating the original
-        FlinkBlueGreenDeploymentSpec spec =
-                SpecUtils.readSpecFromJSON(
-                        SpecUtils.writeSpecAsJSON(originalSpec, "spec"),
-                        "spec",
-                        FlinkBlueGreenDeploymentSpec.class);
+        FlinkDeploymentSpec spec =
+                SpecUtils.clone(context.getBgDeployment().getSpec().getTemplate().getSpec());
 
         // Determine which savepoint/checkpoint to restore from:
         // 1. First-time deployments: use initialSavepointPath from spec (if set)
@@ -344,21 +330,18 @@ public class BlueGreenUtils {
         //    - savepointRedeployNonce changed
         //    - upgradeMode is STATELESS
         if (isFirstDeployment) {
-            String initialSavepointPath =
-                    spec.getTemplate().getSpec().getJob().getInitialSavepointPath();
+            String initialSavepointPath = spec.getJob().getInitialSavepointPath();
             if (initialSavepointPath != null && !initialSavepointPath.isEmpty()) {
                 LOG.info("Using initialSavepointPath: " + initialSavepointPath);
-                spec.getTemplate().getSpec().getJob().setInitialSavepointPath(initialSavepointPath);
             } else {
                 LOG.info("Clean startup with no checkpoint/savepoint restoration");
             }
         } else if (lastCheckpoint != null) {
             String location = lastCheckpoint.getLocation().replace("file:", "");
             LOG.info("Using Blue/Green savepoint/checkpoint: " + location);
-            spec.getTemplate().getSpec().getJob().setInitialSavepointPath(location);
+            spec.getJob().setInitialSavepointPath(location);
         } else {
-            String initialSavepointPath =
-                    spec.getTemplate().getSpec().getJob().getInitialSavepointPath();
+            String initialSavepointPath = spec.getJob().getInitialSavepointPath();
             if (initialSavepointPath != null && !initialSavepointPath.isEmpty()) {
                 LOG.info(
                         "Using user-specified initialSavepointPath for redeploy: {}",
@@ -368,7 +351,7 @@ public class BlueGreenUtils {
             }
         }
 
-        flinkDeployment.setSpec(spec.getTemplate().getSpec());
+        flinkDeployment.setSpec(spec);
 
         // Update Ingress template if exists to prevent path collision between Blue and Green
         IngressSpec ingress = flinkDeployment.getSpec().getIngress();
