@@ -33,6 +33,7 @@ import org.apache.flink.kubernetes.operator.config.FlinkOperatorConfiguration;
 import org.apache.flink.kubernetes.operator.config.KubernetesOperatorConfigOptions;
 import org.apache.flink.kubernetes.operator.controller.FlinkBlueGreenDeploymentController;
 import org.apache.flink.kubernetes.operator.controller.FlinkDeploymentController;
+import org.apache.flink.kubernetes.operator.controller.FlinkMiniClusterController;
 import org.apache.flink.kubernetes.operator.controller.FlinkSessionJobController;
 import org.apache.flink.kubernetes.operator.controller.FlinkStateSnapshotController;
 import org.apache.flink.kubernetes.operator.health.CanaryResourceManager;
@@ -43,8 +44,10 @@ import org.apache.flink.kubernetes.operator.metrics.MetricManager;
 import org.apache.flink.kubernetes.operator.metrics.OperatorJosdkMetrics;
 import org.apache.flink.kubernetes.operator.metrics.OperatorMetricUtils;
 import org.apache.flink.kubernetes.operator.observer.deployment.FlinkDeploymentObserverFactory;
+import org.apache.flink.kubernetes.operator.observer.minicluster.MiniClusterObserver;
 import org.apache.flink.kubernetes.operator.observer.sessionjob.FlinkSessionJobObserver;
 import org.apache.flink.kubernetes.operator.observer.snapshot.StateSnapshotObserver;
+import org.apache.flink.kubernetes.operator.reconciler.deployment.MiniClusterReconciler;
 import org.apache.flink.kubernetes.operator.reconciler.deployment.ReconcilerFactory;
 import org.apache.flink.kubernetes.operator.reconciler.sessionjob.SessionJobReconciler;
 import org.apache.flink.kubernetes.operator.reconciler.snapshot.StateSnapshotReconciler;
@@ -240,6 +243,26 @@ public class FlinkOperator {
     }
 
     @VisibleForTesting
+    void registerMiniClusterController() {
+        var metricManager =
+                MetricManager.createFlinkMiniClusterMetricManager(baseConfig, metricGroup);
+        var statusRecorder = StatusRecorder.create(client, metricManager, listeners);
+        var reconciler = new MiniClusterReconciler(eventRecorder, statusRecorder);
+        var observer = new MiniClusterObserver(eventRecorder);
+
+        var controller =
+                new FlinkMiniClusterController(
+                        validators,
+                        ctxFactory,
+                        reconciler,
+                        observer,
+                        statusRecorder,
+                        eventRecorder,
+                        configManager);
+        registeredControllers.add(operator.register(controller, this::overrideControllerConfigs));
+    }
+
+    @VisibleForTesting
     void registerSnapshotController() {
         if (!configManager.getOperatorConfiguration().isSnapshotResourcesEnabled()) {
             LOG.warn(
@@ -294,6 +317,7 @@ public class FlinkOperator {
     public void run() {
         registerDeploymentController();
         registerSessionJobController();
+        registerMiniClusterController();
         registerSnapshotController();
         registerBlueGreenController();
         Runtime.getRuntime().addShutdownHook(new Thread(this::stop));
