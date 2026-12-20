@@ -164,6 +164,24 @@ The abort mechanism ensures that a failed deployment does not disrupt production
 
 Recovery is then an ordinary next upgrade: inspect the suspended child for the root cause, correct the template, and apply it. The next spec change starts a fresh transition that redeploys the same color from the corrected spec.
 
+## Gating the Cutover on Source Drain
+
+By default the previous deployment is deleted as soon as the new one reports ready. Ready is not caught up: a deployment restored from the transition savepoint still has to replay the records that arrived since that savepoint. Nothing is lost if the previous deployment is deleted at that point, but the output stays behind until the new deployment has caught up. Setting `kubernetes.operator.bluegreen.cutover.wait-for-source-drain: "true"` keeps the previous deployment running until the new deployment's source backlog (`pendingRecords`, summed over its running sources) has read as continuously empty for `kubernetes.operator.bluegreen.cutover.drain-confirmation-window` (default 30 s).
+
+The gate trades a longer overlap for output that does not go stale. Both deployments process the same records while the cutover is held, so the longer the hold, the more records are emitted twice. It is meant for jobs whose sinks tolerate that, such as idempotent or upsert sinks.
+
+The gate applies only while a running deployment is being replaced. The first deployment, and an in-place patch or a resume of the active deployment, replace nothing and are never held.
+
+The window is measured from the first zero reading of the current incarnation of the job - never from wall time alone: a single reading is not evidence, since sources initialize `pendingRecords` lazily and a restart wipes the gauge. The window restarts whenever a non-zero backlog is read, no source reports the metric, the metric cannot be read at all, the job is not observably running, the job or one of its source vertices restarts, or the set of reporting sources changes - continuity is a claim about observations, and any gap in them starts it over.
+
+`kubernetes.operator.bluegreen.cutover.drain-timeout` (default 30 min) bounds the wait, measured from the moment the new deployment became ready. On expiry the transition is aborted exactly like an expired grace period: the new deployment is suspended, the previous one keeps serving, and the resource is marked FAILING. The deadline is evaluated before the drain check, so an expired hold always ends in an abort.
+
+Every evaluation is logged, verdict first, then the observation it was taken on, then the three clocks (`Cutover gate for '<name>': verdict=HOLD (...) | backlog=0 records, from 2 of 6 sources (Source: packets, Source: metrics-cdc) | window 12/30s | held 45s | deadline in 1755s`) and mirrored as `CutoverHeld` / `CutoverDrained` / `CutoverAborted` events on the blue/green resource. All three options live in the same `configuration` map as the rest of the blue/green settings, which is not part of the transition spec diff: they can be retuned while a transition is in flight and never trigger one.
+
+Note that a drained backlog proves offset parity with the topic head, not data completeness: if a backlog outlives the source topic's retention, records are removed by retention and the count falls identically to a drain. Not every source reports `pendingRecords`: FLIP-33 marks it optional, and a source that implements it may register it only with the first record it fetches, as `KafkaSource` does, so a source on an idle topic does not expose it. A running source that reports no backlog is therefore judged by `sourceIdleTime`, which every FLIP-27 source exposes: if it has emitted nothing for the whole confirmation window it has nothing to catch up on and does not hold the cutover. A source that reports no backlog and keeps emitting, or exposes neither metric, cannot be observed and holds the cutover - a job with such a source cannot complete a gated transition and fails closed at the drain timeout, with the previous deployment kept. A source that is running but unable to fetch looks the same as an idle one, so the gate does not replace monitoring of the new deployment.
+
+The confirmation window is part of the drain timeout: a backlog that only reads empty within the last window before the deadline is aborted. The window is kept in the operator's memory, so it starts over when the operator restarts.
+
 ## Configuration
 
 Blue/green behavior is configured on the resource itself, in the `configuration` map at the top level of the spec. These options are not read from the operator configuration, and the defaults apply when they are unset:
@@ -173,6 +191,9 @@ Blue/green behavior is configured on the resource itself, in the `configuration`
 | `kubernetes.operator.bluegreen.abort.grace-period`                 | 10 min  | Maximum time the new deployment is given to become stable before the transition is aborted |
 | `kubernetes.operator.bluegreen.reconciliation.reschedule-interval` | 15 s    | How often the controller re-checks progress during savepointing and transitions            |
 | `kubernetes.operator.bluegreen.deployment-deletion.delay`          | 0 ms    | Extra time the old deployment is kept running after the new one becomes stable             |
+| `kubernetes.operator.bluegreen.cutover.wait-for-source-drain`      | false   | Hold the cutover until the new deployment's source backlog is drained                      |
+| `kubernetes.operator.bluegreen.cutover.drain-confirmation-window`  | 30 s    | How long the backlog must read as continuously empty before the cutover proceeds           |
+| `kubernetes.operator.bluegreen.cutover.drain-timeout`              | 30 min  | Maximum time to wait for the drain before the transition is aborted                        |
 
 The same options are listed with their formal defaults under [Blue/Green Deployment Configuration]({{< ref "docs/deployment/configuration#bluegreen-configuration" >}}).
 
@@ -186,7 +207,7 @@ The operator exports blue/green metrics alongside its other resource metrics: ho
 
 ## Events
 
-The blue/green resource itself does not emit Kubernetes events, failures surface through its status and metrics instead. The two child deployments emit the standard operator events, submissions, upgrades, and errors, catalogued under [Events]({{< ref "docs/operations/events#operator-events" >}}).
+The blue/green resource itself emits Kubernetes events only for the cutover gate (`CutoverHeld`, `CutoverDrained`, `CutoverAborted`, when `kubernetes.operator.bluegreen.cutover.wait-for-source-drain` is enabled); other failures surface through its status and metrics instead. The two child deployments emit the standard operator events, submissions, upgrades, and errors, catalogued under [Events]({{< ref "docs/operations/events#operator-events" >}}).
 
 ## Limitations
 
