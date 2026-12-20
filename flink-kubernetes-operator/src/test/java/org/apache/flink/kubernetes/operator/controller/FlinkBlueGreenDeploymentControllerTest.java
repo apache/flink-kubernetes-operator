@@ -676,8 +676,173 @@ public class FlinkBlueGreenDeploymentControllerTest {
         customValue = UUID.randomUUID().toString();
         simulateChangeInSpec(rs.deployment, customValue, ALT_DELETION_DELAY_VALUE, null);
 
+        // The retry first deletes the suspended Green deployment left over from the abort
+        rs = reconcile(rs.deployment);
+        assertTrue(rs.updateControl.isNoUpdate());
+        assertEquals(1, getFlinkDeployments().size());
+
         // Initiate the redeployment
         testTransitionToGreen(rs, customValue, null);
+    }
+
+    @ParameterizedTest
+    @MethodSource("org.apache.flink.kubernetes.operator.TestUtils#flinkVersions")
+    public void verifyRetryAfterAbortWaitsUntilTheAbortedDeploymentIsGone(FlinkVersion flinkVersion)
+            throws Exception {
+        var blueGreenDeployment =
+                buildSessionCluster(
+                        TEST_DEPLOYMENT_NAME,
+                        TEST_NAMESPACE,
+                        flinkVersion,
+                        null,
+                        UpgradeMode.SAVEPOINT);
+
+        var abortGracePeriodMs = 1200;
+        Map<String, String> configuration = blueGreenDeployment.getSpec().getConfiguration();
+        configuration.put(BLUEGREEN_ABORT_GRACE_PERIOD.key(), String.valueOf(abortGracePeriodMs));
+        configuration.put(BLUEGREEN_DEPLOYMENT_DELETION_DELAY.key(), "0");
+
+        var rs = executeBasicDeployment(flinkVersion, blueGreenDeployment, false, null);
+
+        simulateChangeInSpec(rs.deployment, UUID.randomUUID().toString(), 0, null);
+        rs = handleSavepoint(rs);
+        rs = reconcile(rs.deployment);
+        assertEquals(
+                FlinkBlueGreenDeploymentState.TRANSITIONING_TO_GREEN,
+                rs.reconciledStatus.getBlueGreenState());
+
+        // A finalizer keeps the aborted deployment around after its deletion is requested, the way
+        // the operator's own finalizer does while it cancels the job and cleans up
+        var greenName = TEST_DEPLOYMENT_NAME + "-green";
+        var finalizer = "test.flink.apache.org/hold";
+        kubernetesClient
+                .resources(FlinkDeployment.class)
+                .inNamespace(TEST_NAMESPACE)
+                .withName(greenName)
+                .edit(
+                        d -> {
+                            d.getMetadata().setFinalizers(List.of(finalizer));
+                            return d;
+                        });
+        var abortedUid = getFlinkDeploymentByName(greenName).getMetadata().getUid();
+
+        Thread.sleep(abortGracePeriodMs);
+        rs = reconcile(rs.deployment);
+
+        assertFailingJobStatus(rs);
+        assertEquals(
+                FlinkBlueGreenDeploymentState.ACTIVE_BLUE, rs.reconciledStatus.getBlueGreenState());
+        // The aborted deployment is kept, suspended, until the next transition
+        var suspended = getFlinkDeploymentByName(greenName);
+        assertNull(suspended.getMetadata().getDeletionTimestamp());
+        assertEquals(JobState.SUSPENDED, suspended.getSpec().getJob().getState());
+
+        // The retry first deletes the leftover deployment and must not start while it still
+        // exists: no savepoint is triggered and the terminating resource is left untouched
+        simulateChangeInSpec(rs.deployment, UUID.randomUUID().toString(), 0, null);
+        flinkService.getSavepointTriggers().clear();
+        for (int i = 0; i < 2; i++) {
+            rs = reconcile(rs.deployment);
+
+            assertTrue(rs.updateControl.isNoUpdate());
+            assertTrue(rs.updateControl.getScheduleDelay().isPresent());
+            assertTrue(flinkService.getSavepointTriggers().isEmpty());
+            var terminating = getFlinkDeploymentByName(greenName);
+            assertEquals(abortedUid, terminating.getMetadata().getUid());
+            assertNotNull(terminating.getMetadata().getDeletionTimestamp());
+        }
+
+        // Once it is gone the retry starts and creates a new resource
+        kubernetesClient
+                .resources(FlinkDeployment.class)
+                .inNamespace(TEST_NAMESPACE)
+                .withName(greenName)
+                .edit(
+                        d -> {
+                            d.getMetadata().setFinalizers(List.of());
+                            return d;
+                        });
+        assertEquals(1, getFlinkDeployments().size());
+
+        rs = handleSavepoint(rs);
+        rs = reconcile(rs.deployment);
+
+        assertEquals(
+                FlinkBlueGreenDeploymentState.TRANSITIONING_TO_GREEN,
+                rs.reconciledStatus.getBlueGreenState());
+        var retried = getFlinkDeploymentByName(greenName);
+        assertNull(retried.getMetadata().getDeletionTimestamp());
+        assertNotEquals(abortedUid, retried.getMetadata().getUid());
+    }
+
+    @ParameterizedTest
+    @MethodSource("org.apache.flink.kubernetes.operator.TestUtils#flinkVersions")
+    public void verifyRetryAfterAbortRestoresTheServingColoursFreshSavepoint(
+            FlinkVersion flinkVersion) throws Exception {
+        var blueGreenDeployment =
+                buildSessionCluster(
+                        TEST_DEPLOYMENT_NAME,
+                        TEST_NAMESPACE,
+                        flinkVersion,
+                        null,
+                        UpgradeMode.SAVEPOINT);
+
+        var abortGracePeriodMs = 1200;
+        Map<String, String> configuration = blueGreenDeployment.getSpec().getConfiguration();
+        configuration.put(BLUEGREEN_ABORT_GRACE_PERIOD.key(), String.valueOf(abortGracePeriodMs));
+        configuration.put(BLUEGREEN_DEPLOYMENT_DELETION_DELAY.key(), "0");
+
+        var rs = executeBasicDeployment(flinkVersion, blueGreenDeployment, false, null);
+
+        simulateChangeInSpec(rs.deployment, UUID.randomUUID().toString(), 0, null);
+        rs = handleSavepoint(rs);
+        rs = reconcile(rs.deployment);
+        assertEquals(
+                FlinkBlueGreenDeploymentState.TRANSITIONING_TO_GREEN,
+                rs.reconciledStatus.getBlueGreenState());
+
+        var aborted = getFlinkDeployments().get(1);
+        var abortedAttemptSavepoint = aborted.getSpec().getJob().getInitialSavepointPath();
+        var abortedUid = aborted.getMetadata().getUid();
+        assertNotNull(abortedUid);
+
+        Thread.sleep(abortGracePeriodMs);
+        rs = reconcile(rs.deployment);
+
+        assertFailingJobStatus(rs);
+        assertEquals(
+                FlinkBlueGreenDeploymentState.ACTIVE_BLUE, rs.reconciledStatus.getBlueGreenState());
+        var remaining = getFlinkDeployments();
+        assertEquals(2, remaining.size(), "the aborted deployment is kept until the retry");
+        assertEquals(JobState.RUNNING, remaining.get(0).getSpec().getJob().getState());
+        assertEquals(JobState.SUSPENDED, remaining.get(1).getSpec().getJob().getState());
+
+        // The retry deletes the leftover deployment before it starts
+        simulateChangeInSpec(rs.deployment, UUID.randomUUID().toString(), 0, null);
+        rs = reconcile(rs.deployment);
+        assertTrue(rs.updateControl.isNoUpdate());
+        remaining = getFlinkDeployments();
+        assertEquals(1, remaining.size(), "the leftover deployment must be deleted");
+        assertEquals(TEST_DEPLOYMENT_NAME + "-blue", remaining.get(0).getMetadata().getName());
+
+        rs = handleSavepoint(rs);
+        rs = reconcile(rs.deployment);
+
+        var flinkDeployments = getFlinkDeployments();
+        assertEquals(2, flinkDeployments.size());
+        var retried = flinkDeployments.get(1);
+        assertEquals(TEST_DEPLOYMENT_NAME + "-green", retried.getMetadata().getName());
+        var freshSavepoint = retried.getSpec().getJob().getInitialSavepointPath();
+        assertNotNull(freshSavepoint);
+        assertNotEquals(
+                abortedAttemptSavepoint,
+                freshSavepoint,
+                "the retry must start from a savepoint taken for this transition");
+        assertNotEquals(
+                abortedUid,
+                retried.getMetadata().getUid(),
+                "the retried deployment must be a new resource: an existing one is resumed from"
+                        + " its own stop-savepoint or HA metadata and ignores initialSavepointPath");
     }
 
     @ParameterizedTest
@@ -873,6 +1038,11 @@ public class FlinkBlueGreenDeploymentControllerTest {
 
         // 5) Redeploy: another spec change -> savepoint Blue again -> transition to Green again.
         simulateChangeInSpec(rs.deployment, UUID.randomUUID().toString(), 0, null);
+        // The retry first deletes the suspended Green deployment left over from the abort
+        rs = reconcile(rs.deployment);
+        assertTrue(rs.updateControl.isNoUpdate());
+        assertEquals(1, getFlinkDeployments().size());
+
         rs = handleSavepoint(rs);
         rs = reconcile(rs.deployment);
         assertEquals(
