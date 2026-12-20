@@ -1106,6 +1106,8 @@ public abstract class AbstractFlinkService implements FlinkService {
         return newConfig;
     }
 
+    private static final String SOURCE_IDLE_TIME_SUFFIX = ".sourceIdleTime";
+
     /**
      * Serialize the config in the YAML dialect of the given Flink version so the receiving cluster
      * can parse the values regardless of the operator's own config format.
@@ -1201,6 +1203,7 @@ public abstract class AbstractFlinkService implements FlinkService {
             long pendingRecords = 0;
             int runningSources = 0;
             var reportingSources = new HashSet<JobVertexID>();
+            var silentSources = new HashMap<JobVertexID, OptionalLong>();
 
             for (var vertexId : sourceVertices) {
                 runningSources++;
@@ -1208,19 +1211,44 @@ public abstract class AbstractFlinkService implements FlinkService {
                 // (for example "Source__MySource.pendingRecords"). Ask the vertex which metrics it
                 // has before querying, exactly as the autoscaler does - a filter on the bare name
                 // matches nothing and would look identical to a drained backlog.
-                var names =
-                        FlinkMetric.PENDING_RECORDS.findAll(
-                                queryVertexMetrics(clusterClient, flinkJobId, vertexId, null)
-                                        .getMetrics()
-                                        .stream()
-                                        .map(AggregatedMetric::getId)
-                                        .collect(Collectors.toList()));
+                var allNames =
+                        queryVertexMetrics(clusterClient, flinkJobId, vertexId, null)
+                                .getMetrics()
+                                .stream()
+                                .map(AggregatedMetric::getId)
+                                .collect(Collectors.toList());
+                var names = FlinkMetric.PENDING_RECORDS.findAll(allNames);
 
-                // A source that does not expose the metric contributes no backlog, matching how
-                // the autoscaler reads it: sources initialise it lazily on their first record, so
-                // an idle source never exposes it at all and has nothing pending by definition.
+                // Sources initialise pendingRecords lazily, on the first record they fetch, so a
+                // source on an idle topic never exposes it - and neither does a source type that
+                // does not implement it. The two are told apart by sourceIdleTime, which every
+                // FLIP-27 source exposes from the start: it is recorded here and judged by the
+                // gate. A source that exposes neither is recorded as unknown.
                 if (names.isEmpty()) {
-                    LOG.debug("Source {} does not expose {}", vertexId, "pendingRecords");
+                    var idleNames =
+                            allNames.stream()
+                                    .filter(n -> n.endsWith(SOURCE_IDLE_TIME_SUFFIX))
+                                    .collect(Collectors.toList());
+                    var idle = OptionalLong.empty();
+                    if (!idleNames.isEmpty()) {
+                        for (var metric :
+                                queryVertexMetrics(clusterClient, flinkJobId, vertexId, idleNames)
+                                        .getMetrics()) {
+                            if (metric.getMin() != null) {
+                                long min = metric.getMin().longValue();
+                                idle =
+                                        OptionalLong.of(
+                                                idle.isPresent()
+                                                        ? Math.min(idle.getAsLong(), min)
+                                                        : min);
+                            }
+                        }
+                    }
+                    silentSources.put(vertexId, idle);
+                    LOG.debug(
+                            "Source {} does not expose pendingRecords, sourceIdleTime={}",
+                            vertexId,
+                            idle);
                     continue;
                 }
 
@@ -1245,7 +1273,7 @@ public abstract class AbstractFlinkService implements FlinkService {
             // gate exists to prevent, and the only reading dangerous enough to re-verify.
             // Re-read the job details and discard the observation unless the job is still
             // RUNNING on the same anchors.
-            if (!reportingSources.isEmpty() && pendingRecords == 0) {
+            if (pendingRecords == 0 && (!reportingSources.isEmpty() || !silentSources.isEmpty())) {
                 var recheck = fetchJobDetails(clusterClient, flinkJobId);
                 var recheckStartTimes = new HashMap<JobVertexID, Long>();
                 var recheckStates = new HashMap<JobVertexID, ExecutionState>();
@@ -1287,7 +1315,8 @@ public abstract class AbstractFlinkService implements FlinkService {
                     reportingSources,
                     jobRunningTimestamp,
                     sourcesEpoch,
-                    sourceNames);
+                    sourceNames,
+                    silentSources);
         }
     }
 

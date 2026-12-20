@@ -2003,6 +2003,56 @@ public class AbstractFlinkServiceTest {
     }
 
     /**
+     * A source that exposes no pendingRecords is recorded with the idleness it reports, so the gate
+     * can tell an idle topic from a source whose backlog cannot be observed.
+     */
+    @Test
+    public void getSourcePendingRecordsRecordsTheIdlenessOfSilentSources() throws Exception {
+        var jobId = JobID.generate();
+        var idleSource = new JobVertexID();
+        var opaqueSource = new JobVertexID();
+
+        var testingClusterClient = new TestingClusterClient<>(configuration, "test-cluster");
+        testingClusterClient.setRequestProcessor(
+                (headers, parameters, requestBody) -> {
+                    if (headers instanceof JobDetailsHeaders) {
+                        return CompletableFuture.completedFuture(
+                                buildJobDetailsInfoWithSources(
+                                        jobId, List.of(idleSource, opaqueSource), Set.of()));
+                    }
+                    if (queriedVertexId(parameters).equals(idleSource.toString())) {
+                        return CompletableFuture.completedFuture(
+                                new AggregatedMetricsResponseBody(
+                                        List.of(
+                                                new AggregatedMetric(
+                                                        "Source__Idle.sourceIdleTime",
+                                                        42_000.0,
+                                                        90_000.0,
+                                                        60_000.0,
+                                                        120_000.0,
+                                                        null))));
+                    }
+                    return CompletableFuture.completedFuture(
+                            new AggregatedMetricsResponseBody(List.of()));
+                });
+
+        var snapshot =
+                new TestingService(testingClusterClient)
+                        .getSourcePendingRecords(configuration, jobId.toHexString());
+
+        assertEquals(OptionalLong.empty(), snapshot.getPendingRecords());
+        assertEquals(2, snapshot.getRunningSources());
+        assertEquals(
+                OptionalLong.of(42_000L),
+                snapshot.getSilentSources().get(idleSource),
+                "the least idle subtask decides how long the source has been idle");
+        assertEquals(
+                OptionalLong.empty(),
+                snapshot.getSilentSources().get(opaqueSource),
+                "a source that exposes neither metric is recorded as unknown");
+    }
+
+    /**
      * A bounded source that has already finished cannot hold a backlog and never reports the
      * metric, so requiring it to report would leave the backlog permanently unknown and stall every
      * cutover until the drain timeout.

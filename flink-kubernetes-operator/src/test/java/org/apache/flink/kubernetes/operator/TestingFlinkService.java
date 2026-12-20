@@ -821,6 +821,16 @@ public class TestingFlinkService extends AbstractFlinkService {
     @Setter private int runningSources = 1;
     @Setter private Set<JobVertexID> reportingSources = Set.of(TESTING_SOURCE_VERTEX);
 
+    /** A source that exposes no pendingRecords, with the idleness it reports - if any. */
+    private static final JobVertexID TESTING_SILENT_VERTEX = new JobVertexID();
+
+    private Map<JobVertexID, OptionalLong> silentSources = Map.of();
+
+    /** Scripts a source without pendingRecords that has not emitted for the given time. */
+    public void setSilentSourceIdleFor(long idleMillis) {
+        silentSources = Map.of(TESTING_SILENT_VERTEX, OptionalLong.of(idleMillis));
+    }
+
     /** Simulates a job (or source) restart: the next reading belongs to a new incarnation. */
     public void bumpJobIncarnation() {
         jobRunningTimestamp++;
@@ -848,7 +858,8 @@ public class TestingFlinkService extends AbstractFlinkService {
                 value.isPresent() ? reportingSources : Set.of(),
                 jobRunningTimestamp,
                 sourcesEpoch,
-                Map.of());
+                Map.of(),
+                silentSources);
     }
 
     /** Scripts "no source reports the metric" for the next check(s). */

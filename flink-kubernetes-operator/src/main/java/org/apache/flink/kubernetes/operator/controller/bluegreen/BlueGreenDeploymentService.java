@@ -270,6 +270,19 @@ public class BlueGreenDeploymentService {
         return UpdateControl.noUpdate();
     }
 
+    /**
+     * The cutover gate keeps the deployment that is being replaced serving until the new one has
+     * caught up, so it only applies while there is such a deployment and it is running. An in-place
+     * patch or a resume of the active deployment replaces nothing: the other colour is then at most
+     * a suspended leftover of an aborted transition, and holding for it - or aborting back to it -
+     * would stop the only job that serves.
+     */
+    private boolean isCutoverGated(BlueGreenContext context, FlinkDeployment currentDeployment) {
+        return isWaitForSourceDrainEnabled(context)
+                && currentDeployment != null
+                && !isChildSuspended(currentDeployment);
+    }
+
     private boolean isChildSuspended(FlinkDeployment deployment) {
         if (deployment == null || deployment.getSpec() == null) {
             return false;
@@ -531,7 +544,10 @@ public class BlueGreenDeploymentService {
                 return finalizeSuspendedDeployment(context, transitionState.nextState);
             } else {
                 return shouldWeAbort(
-                        context, transitionState.nextDeployment, transitionState.nextState);
+                        context,
+                        transitionState.currentDeployment,
+                        transitionState.nextDeployment,
+                        transitionState.nextState);
             }
         }
 
@@ -543,7 +559,10 @@ public class BlueGreenDeploymentService {
                     transitionState.nextState);
         } else {
             return shouldWeAbort(
-                    context, transitionState.nextDeployment, transitionState.nextState);
+                    context,
+                    transitionState.currentDeployment,
+                    transitionState.nextDeployment,
+                    transitionState.nextState);
         }
     }
 
@@ -658,7 +677,7 @@ public class BlueGreenDeploymentService {
         long deletionTimestamp = deploymentReadyTimestamp + deploymentDeletionDelayMs;
 
         if (deletionTimestamp < clock.millis()) {
-            if (isWaitForSourceDrainEnabled(context)) {
+            if (isCutoverGated(context, currentDeployment)) {
                 return handleSourceDrain(
                         context,
                         currentDeployment,
@@ -676,9 +695,10 @@ public class BlueGreenDeploymentService {
      * Keeps the previous deployment alive until the new deployment has drained its source backlog.
      *
      * <p>A deployment restored from the transition savepoint is ready while it still replays the
-     * records produced during its own startup. For event time pipelines with a bounded allowed
-     * lateness, deleting the previous deployment during that catch-up leaves those records without
-     * a producer, so the drain is a correctness condition rather than a freshness one.
+     * records that arrived since that savepoint. Nothing is lost if the previous deployment is
+     * deleted during that catch-up - the new one replays them - but the output stays behind until
+     * it has, so the gate trades a longer overlap, in which both deployments emit, for output that
+     * does not go stale.
      *
      * <p>If the backlog is not drained within the configured timeout the transition is aborted: the
      * new deployment is suspended and the previous one stays active, consistent with how a
@@ -724,22 +744,53 @@ public class BlueGreenDeploymentService {
         String confirmationKey = confirmationKey(context);
         long zeroConfirmedFor = 0;
 
+        // Sources that report no backlog are judged by their idleness: a source that has emitted
+        // nothing for the whole confirmation window has nothing to catch up on, which is how an
+        // idle topic looks. One that reports neither, or has been emitting, proves nothing.
+        long silentSources = 0;
+        long idleSilentSources = 0;
+        long shortestIdle = Long.MAX_VALUE;
+        if (backlog != null) {
+            silentSources = backlog.getRunningSources() - backlog.getReportingSources().size();
+            for (var idle : backlog.getSilentSources().values()) {
+                if (idle.isPresent() && idle.getAsLong() >= confirmationWindow) {
+                    idleSilentSources++;
+                    shortestIdle = Math.min(shortestIdle, idle.getAsLong());
+                }
+            }
+        }
+
         if (notDrainedReason == null) {
-            if (backlog.getPendingRecords().isEmpty()) {
-                drainConfirmations.remove(confirmationKey);
-                notDrainedReason = "no source reports the pending records metric";
-            } else if (backlog.getPendingRecords().getAsLong() > 0) {
-                drainConfirmations.remove(confirmationKey);
-                notDrainedReason =
-                        String.format(
-                                "it has %d pending records",
-                                backlog.getPendingRecords().getAsLong());
-            } else if (backlog.getJobRunningTimestamp() == 0) {
+            if (backlog.getJobRunningTimestamp() == 0) {
                 // No RUNNING timestamp means the job details were taken while the job was not
                 // observably running (e.g. mid-restart) - a zero read then is a stale aggregate,
                 // not evidence, and it must not anchor or extend the window.
                 drainConfirmations.remove(confirmationKey);
                 notDrainedReason = "the job is not observably running";
+            } else if (backlog.getPendingRecords().isPresent()
+                    && backlog.getPendingRecords().getAsLong() > 0) {
+                drainConfirmations.remove(confirmationKey);
+                notDrainedReason =
+                        String.format(
+                                "it has %d pending records",
+                                backlog.getPendingRecords().getAsLong());
+            } else if (silentSources > idleSilentSources) {
+                drainConfirmations.remove(confirmationKey);
+                notDrainedReason =
+                        backlog.getReportingSources().isEmpty() && idleSilentSources == 0
+                                ? "no source reports the pending records metric"
+                                : String.format(
+                                        "%d of %d sources report neither pending records nor %d"
+                                                + " seconds without emitting",
+                                        silentSources - idleSilentSources,
+                                        backlog.getRunningSources(),
+                                        confirmationWindow / 1000);
+            } else if (backlog.getReportingSources().isEmpty()) {
+                // Nothing reports a backlog and every running source - if there is one at all -
+                // has been idle for the whole window: the idleness is the continuous evidence.
+                drainConfirmations.remove(confirmationKey);
+                zeroConfirmedFor =
+                        shortestIdle == Long.MAX_VALUE ? confirmationWindow : shortestIdle;
             } else {
                 long now = clock.millis();
                 DrainConfirmation previous = drainConfirmations.get(confirmationKey);
@@ -832,12 +883,13 @@ public class BlueGreenDeploymentService {
             String drained =
                     String.format(
                             "FlinkDeployment '%s' drained its source backlog (0 pending, confirmed"
-                                    + " for %d s by %d of %d sources, held for %d s), proceeding"
-                                    + " with the cutover.",
+                                    + " for %d s by %d of %d sources, %d idle without reporting,"
+                                    + " held for %d s), proceeding with the cutover.",
                             nextDeploymentName,
                             zeroConfirmedFor / 1000,
                             backlog.getReportingSources().size(),
                             backlog.getRunningSources(),
+                            idleSilentSources,
                             heldFor / 1000);
             emitCutoverEvent(context, EventRecorder.Type.Normal, "CutoverDrained", drained);
             return deleteDeployment(currentDeployment, context, nextState);
@@ -925,6 +977,7 @@ public class BlueGreenDeploymentService {
 
     private UpdateControl<FlinkBlueGreenDeployment> shouldWeAbort(
             BlueGreenContext context,
+            FlinkDeployment currentDeployment,
             FlinkDeployment nextDeployment,
             FlinkBlueGreenDeploymentState nextState) {
 
@@ -946,7 +999,7 @@ public class BlueGreenDeploymentService {
         // broken deployment aborts at the drain deadline instead of wedging.
         long deploymentReadyTimestamp =
                 instantStrToMillis(context.getDeploymentStatus().getDeploymentReadyTimestamp());
-        if (deploymentReadyTimestamp != 0 && isWaitForSourceDrainEnabled(context)) {
+        if (deploymentReadyTimestamp != 0 && isCutoverGated(context, currentDeployment)) {
             if (drainDeadline(context, deploymentReadyTimestamp) < clock.millis()) {
                 return abortDeployment(context, nextDeployment, nextState, deploymentName);
             }

@@ -1124,4 +1124,243 @@ public class FlinkBlueGreenCutoverGateTest extends FlinkBlueGreenDeploymentContr
                 rs.reconciledStatus.getBlueGreenState(),
                 "the re-specced transition completes on its own clock");
     }
+
+    /**
+     * A source on an idle topic never exposes pendingRecords, because the gauge is registered on
+     * the first fetched record. What it does expose is how long it has gone without emitting, and a
+     * source that has emitted nothing for the whole confirmation window has nothing to catch up on.
+     */
+    @ParameterizedTest
+    @MethodSource("org.apache.flink.kubernetes.operator.TestUtils#flinkVersions")
+    public void verifyIdleSourceWithoutTheMetricCutsOver(FlinkVersion flinkVersion)
+            throws Exception {
+        var blueGreenDeployment =
+                buildSessionCluster(
+                        TEST_DEPLOYMENT_NAME,
+                        TEST_NAMESPACE,
+                        flinkVersion,
+                        null,
+                        UpgradeMode.SAVEPOINT);
+
+        Map<String, String> configuration = blueGreenDeployment.getSpec().getConfiguration();
+        configuration.put(BLUEGREEN_CUTOVER_WAIT_FOR_SOURCE_DRAIN.key(), "true");
+        configuration.put(BLUEGREEN_CUTOVER_DRAIN_TIMEOUT.key(), "600000");
+        configuration.put(BLUEGREEN_CUTOVER_DRAIN_CONFIRMATION_WINDOW.key(), "1000");
+        configuration.put(BLUEGREEN_DEPLOYMENT_DELETION_DELAY.key(), "0");
+        configuration.put(BLUEGREEN_RECONCILIATION_RESCHEDULING_INTERVAL.key(), "100");
+        configuration.put(BLUEGREEN_ABORT_GRACE_PERIOD.key(), "60000");
+
+        var rs = executeBasicDeployment(flinkVersion, blueGreenDeployment, false, null);
+        var clock = useSteppingClock();
+
+        flinkService.setPendingRecordsUnreported();
+        flinkService.setSilentSourceIdleFor(5000L);
+
+        simulateChangeInSpec(rs.deployment, UUID.randomUUID().toString(), 0, null);
+        rs = handleSavepoint(rs);
+        rs = reconcile(rs.deployment);
+        simulateSuccessfulJobStart(getFlinkDeployments().get(1));
+        rs = reconcile(rs.deployment);
+        for (int i = 0;
+                i < 6
+                        && rs.reconciledStatus.getBlueGreenState()
+                                != FlinkBlueGreenDeploymentState.ACTIVE_GREEN;
+                i++) {
+            rs = reconcile(rs.deployment);
+        }
+
+        assertEquals(
+                FlinkBlueGreenDeploymentState.ACTIVE_GREEN,
+                rs.reconciledStatus.getBlueGreenState(),
+                "a source that has been idle for the whole window has no backlog to drain");
+        assertEquals(1, getFlinkDeployments().size());
+    }
+
+    /**
+     * A source without the metric that keeps emitting is a source whose backlog cannot be observed:
+     * it may be a connector that never reports it. It holds and aborts at the drain timeout.
+     */
+    @ParameterizedTest
+    @MethodSource("org.apache.flink.kubernetes.operator.TestUtils#flinkVersions")
+    public void verifyBusySourceWithoutTheMetricHolds(FlinkVersion flinkVersion) throws Exception {
+        var blueGreenDeployment =
+                buildSessionCluster(
+                        TEST_DEPLOYMENT_NAME,
+                        TEST_NAMESPACE,
+                        flinkVersion,
+                        null,
+                        UpgradeMode.SAVEPOINT);
+
+        Map<String, String> configuration = blueGreenDeployment.getSpec().getConfiguration();
+        configuration.put(BLUEGREEN_CUTOVER_WAIT_FOR_SOURCE_DRAIN.key(), "true");
+        configuration.put(BLUEGREEN_CUTOVER_DRAIN_TIMEOUT.key(), "600000");
+        configuration.put(BLUEGREEN_CUTOVER_DRAIN_CONFIRMATION_WINDOW.key(), "1000");
+        configuration.put(BLUEGREEN_DEPLOYMENT_DELETION_DELAY.key(), "0");
+        configuration.put(BLUEGREEN_RECONCILIATION_RESCHEDULING_INTERVAL.key(), "100");
+        configuration.put(BLUEGREEN_ABORT_GRACE_PERIOD.key(), "60000");
+
+        var rs = executeBasicDeployment(flinkVersion, blueGreenDeployment, false, null);
+        var clock = useSteppingClock();
+
+        flinkService.setPendingRecordsUnreported();
+        flinkService.setSilentSourceIdleFor(100L);
+
+        simulateChangeInSpec(rs.deployment, UUID.randomUUID().toString(), 0, null);
+        rs = handleSavepoint(rs);
+        rs = reconcile(rs.deployment);
+        simulateSuccessfulJobStart(getFlinkDeployments().get(1));
+        rs = reconcile(rs.deployment);
+        clock.advance(5000);
+        rs = reconcile(rs.deployment);
+        rs = reconcile(rs.deployment);
+
+        assertEquals(
+                FlinkBlueGreenDeploymentState.TRANSITIONING_TO_GREEN,
+                rs.reconciledStatus.getBlueGreenState(),
+                "a source that emits without reporting a backlog proves nothing");
+        assertEquals(2, getFlinkDeployments().size());
+    }
+
+    /**
+     * One source reporting an empty backlog says nothing about another that reports none. The
+     * silent one is judged on its own: it holds the cutover while it emits and stops holding it
+     * once it has been idle for the confirmation window.
+     */
+    @ParameterizedTest
+    @MethodSource("org.apache.flink.kubernetes.operator.TestUtils#flinkVersions")
+    public void verifySilentSourceBesideADrainedOneIsJudgedOnItsOwn(FlinkVersion flinkVersion)
+            throws Exception {
+        var blueGreenDeployment =
+                buildSessionCluster(
+                        TEST_DEPLOYMENT_NAME,
+                        TEST_NAMESPACE,
+                        flinkVersion,
+                        null,
+                        UpgradeMode.SAVEPOINT);
+
+        Map<String, String> configuration = blueGreenDeployment.getSpec().getConfiguration();
+        configuration.put(BLUEGREEN_CUTOVER_WAIT_FOR_SOURCE_DRAIN.key(), "true");
+        configuration.put(BLUEGREEN_CUTOVER_DRAIN_TIMEOUT.key(), "600000");
+        configuration.put(BLUEGREEN_CUTOVER_DRAIN_CONFIRMATION_WINDOW.key(), "1000");
+        configuration.put(BLUEGREEN_DEPLOYMENT_DELETION_DELAY.key(), "0");
+        configuration.put(BLUEGREEN_RECONCILIATION_RESCHEDULING_INTERVAL.key(), "100");
+        configuration.put(BLUEGREEN_ABORT_GRACE_PERIOD.key(), "60000");
+
+        var rs = executeBasicDeployment(flinkVersion, blueGreenDeployment, false, null);
+        var clock = useSteppingClock();
+
+        flinkService.setRunningSources(2);
+        flinkService.setPendingRecords(0L);
+        flinkService.setSilentSourceIdleFor(100L);
+
+        simulateChangeInSpec(rs.deployment, UUID.randomUUID().toString(), 0, null);
+        rs = handleSavepoint(rs);
+        rs = reconcile(rs.deployment);
+        simulateSuccessfulJobStart(getFlinkDeployments().get(1));
+        rs = reconcile(rs.deployment);
+        clock.advance(5000);
+        rs = reconcile(rs.deployment);
+        rs = reconcile(rs.deployment);
+
+        assertEquals(
+                FlinkBlueGreenDeploymentState.TRANSITIONING_TO_GREEN,
+                rs.reconciledStatus.getBlueGreenState(),
+                "a drained source must not vouch for one that reports nothing and is emitting");
+        assertEquals(2, getFlinkDeployments().size());
+
+        flinkService.setSilentSourceIdleFor(5000L);
+        for (int i = 0;
+                i < 6
+                        && rs.reconciledStatus.getBlueGreenState()
+                                != FlinkBlueGreenDeploymentState.ACTIVE_GREEN;
+                i++) {
+            clock.advance(2000);
+            rs = reconcile(rs.deployment);
+        }
+
+        assertEquals(
+                FlinkBlueGreenDeploymentState.ACTIVE_GREEN,
+                rs.reconciledStatus.getBlueGreenState(),
+                "with the silent source idle, the reporting source's empty backlog decides");
+        assertEquals(1, getFlinkDeployments().size());
+    }
+
+    /**
+     * The gate protects the deployment that is being replaced. After an aborted transition the
+     * other colour is a suspended leftover, so an in-place patch of the active deployment replaces
+     * nothing: gating it - and aborting back to the leftover when the drain times out - would
+     * suspend the only deployment that serves.
+     */
+    @ParameterizedTest
+    @MethodSource("org.apache.flink.kubernetes.operator.TestUtils#flinkVersions")
+    public void verifyInPlacePatchAfterAnAbortIsNotGated(FlinkVersion flinkVersion)
+            throws Exception {
+        var blueGreenDeployment =
+                buildSessionCluster(
+                        TEST_DEPLOYMENT_NAME,
+                        TEST_NAMESPACE,
+                        flinkVersion,
+                        null,
+                        UpgradeMode.SAVEPOINT);
+
+        Map<String, String> configuration = blueGreenDeployment.getSpec().getConfiguration();
+        configuration.put(BLUEGREEN_CUTOVER_WAIT_FOR_SOURCE_DRAIN.key(), "true");
+        configuration.put(BLUEGREEN_CUTOVER_DRAIN_TIMEOUT.key(), "1");
+        configuration.put(BLUEGREEN_DEPLOYMENT_DELETION_DELAY.key(), "0");
+        configuration.put(BLUEGREEN_RECONCILIATION_RESCHEDULING_INTERVAL.key(), "100");
+        configuration.put(BLUEGREEN_ABORT_GRACE_PERIOD.key(), "60000");
+
+        var rs = executeBasicDeployment(flinkVersion, blueGreenDeployment, false, null);
+        var clock = useSteppingClock();
+
+        // A transition that cannot drain is aborted: Blue keeps serving, Green is left suspended
+        flinkService.setPendingRecords(5000L);
+
+        simulateChangeInSpec(rs.deployment, UUID.randomUUID().toString(), 0, null);
+        rs = handleSavepoint(rs);
+        rs = reconcile(rs.deployment);
+        simulateSuccessfulJobStart(getFlinkDeployments().get(1));
+        rs = reconcile(rs.deployment);
+
+        clock.advance(1000);
+        for (int i = 0;
+                i < 5
+                        && rs.reconciledStatus.getBlueGreenState()
+                                != FlinkBlueGreenDeploymentState.ACTIVE_BLUE;
+                i++) {
+            rs = reconcile(rs.deployment);
+        }
+        assertEquals(
+                FlinkBlueGreenDeploymentState.ACTIVE_BLUE, rs.reconciledStatus.getBlueGreenState());
+        assertEquals(2, getFlinkDeployments().size());
+
+        // An in-place change of the active deployment, with the backlog still not drained
+        rs.deployment.getSpec().getTemplate().getSpec().getJob().setAllowNonRestoredState(true);
+        kubernetesClient.resource(rs.deployment).createOrReplace();
+        rs = reconcile(rs.deployment);
+        // The patch reinitialized the active deployment, simulating its startup
+        simulateSuccessfulJobStart(
+                getFlinkDeployments().stream()
+                        .filter(d -> d.getMetadata().getName().endsWith("-blue"))
+                        .findFirst()
+                        .orElseThrow());
+        for (int i = 0; i < 5; i++) {
+            clock.advance(1000);
+            rs = reconcile(rs.deployment);
+        }
+
+        assertEquals(
+                FlinkBlueGreenDeploymentState.ACTIVE_BLUE,
+                rs.reconciledStatus.getBlueGreenState(),
+                "an in-place patch must finalize on the active deployment");
+        var blue =
+                getFlinkDeployments().stream()
+                        .filter(d -> d.getMetadata().getName().endsWith("-blue"))
+                        .findFirst()
+                        .orElseThrow();
+        assertEquals(
+                JobState.RUNNING,
+                blue.getSpec().getJob().getState(),
+                "the active deployment must not be suspended by a gate with nothing to protect");
+    }
 }

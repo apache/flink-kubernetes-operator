@@ -169,6 +169,27 @@ public interface FlinkService {
         // Human-readable names of the running source vertices, for the audit log only -
         // identity comparisons stay on the vertex ids above.
         private final Map<JobVertexID, String> sourceNames;
+        // Running sources that do not expose pendingRecords, with the shortest time any of their
+        // subtasks has gone without emitting a record (sourceIdleTime, in milliseconds). Empty
+        // when the source exposes no idleness either, so nothing at all is known about it.
+        private final Map<JobVertexID, OptionalLong> silentSources;
+
+        public SourceBacklogSnapshot(
+                OptionalLong pendingRecords,
+                int runningSources,
+                Set<JobVertexID> reportingSources,
+                long jobRunningTimestamp,
+                long sourcesEpoch,
+                Map<JobVertexID, String> sourceNames) {
+            this(
+                    pendingRecords,
+                    runningSources,
+                    reportingSources,
+                    jobRunningTimestamp,
+                    sourcesEpoch,
+                    sourceNames,
+                    Map.of());
+        }
 
         /**
          * A reading taken while the job was not stably RUNNING - during a restart, or when the

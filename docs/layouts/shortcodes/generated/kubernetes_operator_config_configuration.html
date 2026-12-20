@@ -30,7 +30,7 @@
             <td><h5>kubernetes.operator.bluegreen.cutover.wait-for-source-drain</h5></td>
             <td style="word-wrap: break-word;">false</td>
             <td>Boolean</td>
-            <td>If enabled, the previous deployment is kept running until the new deployment has drained its source backlog (no pending records), instead of being deleted as soon as the new deployment is ready. A deployment restored from a savepoint is ready while it still replays the records produced during its own startup; for event time pipelines with a bounded allowed lateness, deleting the previous deployment during that catch-up leaves those records without a producer. Requires sources exposing the pendingRecords metric (e.g. KafkaSource); a job where no source reports it never confirms as drained and the transition is aborted once bluegreen.cutover.drain-timeout expires.</td>
+            <td>If enabled, the previous deployment is kept running until the new deployment has drained its source backlog (no pending records), instead of being deleted as soon as the new deployment is ready. A deployment restored from a savepoint is ready while it still replays the records that arrived since that savepoint, so its output is behind until it has caught up. Both deployments emit while the cutover is held, so the sinks should tolerate duplicates. A source that reports no pendingRecords counts as drained only if it has emitted nothing for the confirmation window (sourceIdleTime); a job with a source that reports neither never confirms as drained and the transition is aborted once bluegreen.cutover.drain-timeout expires.</td>
         </tr>
         <tr>
             <td><h5>kubernetes.operator.bluegreen.deployment-deletion.delay</h5></td>
