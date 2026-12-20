@@ -67,6 +67,7 @@ class FlinkOperatorTest {
         var testOperator = new FlinkOperator(operatorConfig, kubernetesClient);
         testOperator.registerDeploymentController();
         testOperator.registerSessionJobController();
+        testOperator.registerMiniClusterController();
 
         var configService = testOperator.getOperator().getConfigurationService();
 

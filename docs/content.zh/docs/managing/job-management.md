@@ -31,6 +31,8 @@ The operator manages the complete lifecycle of Flink jobs declared through custo
 
 {{< hint info >}}
 Everything on this page applies to both `FlinkDeployment` and `FlinkSessionJob` resources, with three exceptions: recovering missing deployments and rollbacks exist only for `FlinkDeployment` resources, and restarting unhealthy deployments only for application-mode ones.
+
+`FlinkMiniCluster` resources use the same job fields, so starting, suspending, upgrading and deleting them works as described here. Differences are covered in [MiniCluster Deployments]({{< ref "docs/managing/minicluster" >}}).
 {{< /hint >}}
 
 ## Starting
