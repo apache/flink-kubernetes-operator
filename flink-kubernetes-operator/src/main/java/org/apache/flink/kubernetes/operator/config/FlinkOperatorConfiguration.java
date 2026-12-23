@@ -92,6 +92,7 @@ public class FlinkOperatorConfiguration {
     int reportedExceptionEventsMaxStackTraceLength;
     MemorySize reportedExceptionEventsMaxResponseSize;
     boolean manageIngress;
+    boolean manageHttpRoute;
     Duration jobSubmissionTimeout;
     List<String> jarUriAllowedSchemes;
     boolean jarUriDisallowRestrictedHosts;
@@ -234,6 +235,9 @@ public class FlinkOperatorConfiguration {
         boolean manageIngress =
                 operatorConfig.get(KubernetesOperatorConfigOptions.OPERATOR_MANAGE_INGRESS);
 
+        boolean manageHttpRoute =
+                operatorConfig.get(KubernetesOperatorConfigOptions.OPERATOR_MANAGE_HTTPROUTE);
+
         Duration jobSubmissionTimeout =
                 operatorConfig.get(KubernetesOperatorConfigOptions.OPERATOR_JOB_SUBMISSION_TIMEOUT);
 
@@ -289,6 +293,7 @@ public class FlinkOperatorConfiguration {
                 reportedExceptionEventsMaxStackTraceLength,
                 reportedExceptionEventsMaxResponseSize,
                 manageIngress,
+                manageHttpRoute,
                 jobSubmissionTimeout,
                 jarUriAllowedSchemes,
                 jarUriDisallowRestrictedHosts,

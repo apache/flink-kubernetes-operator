@@ -77,6 +77,12 @@ under the License.
 
         <dependency>
             <groupId>io.fabric8</groupId>
+            <artifactId>kubernetes-model-gatewayapi</artifactId>
+            <version>${fabric8.version}</version>
+        </dependency>
+
+        <dependency>
+            <groupId>io.fabric8</groupId>
             <artifactId>kubernetes-client</artifactId>
         </dependency>
         

@@ -897,6 +897,14 @@ public class KubernetesOperatorConfigOptions {
                     .withDescription(
                             "Feature flag if operator will manage the Ingress resource. If false, no InformerEventSource will be registered for Ingress, and Ingress won't be created.");
 
+    @Documentation.Section(SECTION_ADVANCED_RECONCILE)
+    public static final ConfigOption<Boolean> OPERATOR_MANAGE_HTTPROUTE =
+            operatorConfig("httproute.manage")
+                    .booleanType()
+                    .defaultValue(false)
+                    .withDescription(
+                            "Feature flag if operator will manage the HTTPRoute resource. If false, no InformerEventSource will be registered for HTTPRoute, and HTTPRoute won't be created.");
+
     @Documentation.Section(SECTION_BLUEGREEN)
     public static final ConfigOption<Duration> BLUEGREEN_ABORT_GRACE_PERIOD =
             operatorConfig("bluegreen.abort.grace-period")

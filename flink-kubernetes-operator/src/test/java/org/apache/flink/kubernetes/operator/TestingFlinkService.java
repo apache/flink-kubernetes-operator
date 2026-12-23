@@ -200,6 +200,9 @@ public class TestingFlinkService extends AbstractFlinkService {
                 if (jobs.isEmpty() && sessions.isEmpty()) {
                     return Optional.empty();
                 }
+                if (!Deployment.class.equals(aClass)) {
+                    return Optional.empty();
+                }
                 return (Optional<T>) Optional.of(TestUtils.createDeployment(jobManagerReady));
             }
 

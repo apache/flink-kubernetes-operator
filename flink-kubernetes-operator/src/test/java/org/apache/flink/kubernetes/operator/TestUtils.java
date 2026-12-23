@@ -220,6 +220,9 @@ public class TestUtils extends BaseTestUtils {
         return new TestingContext<>() {
             @Override
             public Optional<T> getSecondaryResource(Class expectedType, String eventSourceName) {
+                if (!expectedType.isInstance(deployment)) {
+                    return Optional.empty();
+                }
                 return (Optional<T>) Optional.ofNullable(deployment);
             }
 

@@ -110,6 +110,7 @@ This serves as a full reference for the FlinkDeployment, FlinkSessionJob, FlinkS
 | serviceAccount | java.lang.String | Kubernetes service used by the Flink deployment. |
 | flinkVersion | org.apache.flink.kubernetes.operator.api.spec.FlinkVersion | Flink image version. |
 | ingress | org.apache.flink.kubernetes.operator.api.spec.IngressSpec | Ingress specs. |
+| httpRoute | org.apache.flink.kubernetes.operator.api.spec.HttpRouteSpec | HTTPRoute specs. |
 | podTemplate | io.fabric8.kubernetes.api.model.PodTemplateSpec | Base pod template for job and task manager pods. Can be overridden by the jobManager and taskManager pod templates. |
 | jobManager | org.apache.flink.kubernetes.operator.api.spec.JobManagerSpec | JobManager specs. |
 | taskManager | org.apache.flink.kubernetes.operator.api.spec.TaskManagerSpec | TaskManager specs. |
@@ -170,6 +171,20 @@ This serves as a full reference for the FlinkDeployment, FlinkSessionJob, FlinkS
 | v2_2 |  |
 | v2_3 |  |
 | v2_4 |  |
+
+### HttpRouteSpec
+**Class**: org.apache.flink.kubernetes.operator.api.spec.HttpRouteSpec
+
+**Description**: Gateway API HTTPRoute spec for exposing the Flink REST/UI endpoint.
+
+| Parameter | Type | Docs |
+| ----------| ---- | ---- |
+| parentRefs | java.util.List<io.fabric8.kubernetes.api.model.gatewayapi.v1.ParentReference> | Gateway API parent references. |
+| hostnames | java.util.List<java.lang.String> | Hostnames for the route. Supports {{name}} and {{namespace}} placeholders. |
+| pathPrefix | java.lang.String | Optional path prefix. Defaults to "/". |
+| rewritePrefix | java.lang.Boolean | Whether to rewrite the path prefix to "/" before forwarding. Defaults to true when pathPrefix is not "/". |
+| annotations | java.util.Map<java.lang.String,java.lang.String> | Route annotations. |
+| labels | java.util.Map<java.lang.String,java.lang.String> | Route labels. |
 
 ### IngressSpec
 **Class**: org.apache.flink.kubernetes.operator.api.spec.IngressSpec

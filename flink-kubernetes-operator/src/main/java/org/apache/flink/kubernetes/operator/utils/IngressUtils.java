@@ -66,10 +66,6 @@ import static org.apache.flink.kubernetes.operator.utils.EventSourceUtils.LABEL_
 @Slf4j
 public class IngressUtils {
 
-    private static final Pattern NAME_PTN =
-            Pattern.compile("\\{\\{name\\}\\}", Pattern.CASE_INSENSITIVE);
-    private static final Pattern NAMESPACE_PTN =
-            Pattern.compile("\\{\\{namespace\\}\\}", Pattern.CASE_INSENSITIVE);
     private static final Pattern URL_PROTOCOL_REGEX =
             Pattern.compile("^https?://", Pattern.CASE_INSENSITIVE);
 
@@ -331,8 +327,8 @@ public class IngressUtils {
 
     public static URL getIngressUrl(String ingressTemplate, String name, String namespace) {
         String template = addProtocol(ingressTemplate);
-        template = NAME_PTN.matcher(template).replaceAll(name);
-        template = NAMESPACE_PTN.matcher(template).replaceAll(namespace);
+        template = RoutingConstants.NAME_PTN.matcher(template).replaceAll(name);
+        template = RoutingConstants.NAMESPACE_PTN.matcher(template).replaceAll(namespace);
         try {
             return new URL(template);
         } catch (MalformedURLException e) {

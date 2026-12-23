@@ -34,6 +34,7 @@ import org.apache.flink.kubernetes.operator.api.FlinkStateSnapshot;
 import org.apache.flink.kubernetes.operator.api.spec.CheckpointSpec;
 import org.apache.flink.kubernetes.operator.api.spec.FlinkDeploymentSpec;
 import org.apache.flink.kubernetes.operator.api.spec.FlinkVersion;
+import org.apache.flink.kubernetes.operator.api.spec.HttpRouteSpec;
 import org.apache.flink.kubernetes.operator.api.spec.IngressSpec;
 import org.apache.flink.kubernetes.operator.api.spec.JobKind;
 import org.apache.flink.kubernetes.operator.api.spec.JobReference;
@@ -55,6 +56,7 @@ import org.apache.flink.kubernetes.utils.Constants;
 
 import io.fabric8.kubernetes.api.model.Quantity;
 import io.fabric8.kubernetes.api.model.ResourceRequirementsBuilder;
+import io.fabric8.kubernetes.api.model.gatewayapi.v1.ParentReferenceBuilder;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -260,6 +262,48 @@ public class DefaultValidatorTest {
                                                 .build()));
 
         testError(
+                dep -> dep.getSpec().setHttpRoute(new HttpRouteSpec()),
+                "HTTPRoute parentRefs must not be empty if httpRoute is defined.");
+
+        testError(
+                dep ->
+                        dep.getSpec()
+                                .setHttpRoute(
+                                        HttpRouteSpec.builder()
+                                                .parentRefs(Collections.emptyList())
+                                                .build()),
+                "HTTPRoute parentRefs must not be empty if httpRoute is defined.");
+
+        testError(
+                dep ->
+                        dep.getSpec()
+                                .setHttpRoute(
+                                        HttpRouteSpec.builder()
+                                                .parentRefs(
+                                                        List.of(
+                                                                new ParentReferenceBuilder()
+                                                                        .withName("")
+                                                                        .build()))
+                                                .build()),
+                "HTTPRoute parentRefs requires a valid Gateway name.");
+
+        testSuccess(
+                dep ->
+                        dep.getSpec()
+                                .setHttpRoute(
+                                        HttpRouteSpec.builder()
+                                                .parentRefs(
+                                                        List.of(
+                                                                new ParentReferenceBuilder()
+                                                                        .withName("gateway")
+                                                                        .build()))
+                                                .hostnames(
+                                                        List.of(
+                                                                "{{name}}.{{namespace}}.example.com"))
+                                                .pathPrefix("/jobs/{{name}}")
+                                                .build()));
+
+        testError(
                 dep -> dep.getSpec().setLogConfiguration(Map.of("random", "config")),
                 "Invalid log config key");
 
@@ -284,6 +328,62 @@ public class DefaultValidatorTest {
         testError(
                 dep -> dep.getSpec().getJobManager().setReplicas(0),
                 "JobManager replicas should not be configured less than one.");
+
+        testError(
+                dep ->
+                        dep.getSpec()
+                                .setHttpRoute(
+                                        HttpRouteSpec.builder()
+                                                .parentRefs(
+                                                        List.of(
+                                                                new ParentReferenceBuilder()
+                                                                        .withName("gateway")
+                                                                        .withPort(0)
+                                                                        .build()))
+                                                .build()),
+                "HTTPRoute parentRefs port must be between 1 and 65535.");
+
+        testError(
+                dep ->
+                        dep.getSpec()
+                                .setHttpRoute(
+                                        HttpRouteSpec.builder()
+                                                .parentRefs(
+                                                        List.of(
+                                                                new ParentReferenceBuilder()
+                                                                        .withName("gateway")
+                                                                        .withPort(65536)
+                                                                        .build()))
+                                                .build()),
+                "HTTPRoute parentRefs port must be between 1 and 65535.");
+
+        testError(
+                dep ->
+                        dep.getSpec()
+                                .setHttpRoute(
+                                        HttpRouteSpec.builder()
+                                                .parentRefs(
+                                                        List.of(
+                                                                new ParentReferenceBuilder()
+                                                                        .withName("gateway")
+                                                                        .build()))
+                                                .hostnames(List.of("valid.example.com", " "))
+                                                .build()),
+                "HTTPRoute hostnames must not contain blank entries.");
+
+        testError(
+                dep ->
+                        dep.getSpec()
+                                .setHttpRoute(
+                                        HttpRouteSpec.builder()
+                                                .parentRefs(
+                                                        List.of(
+                                                                new ParentReferenceBuilder()
+                                                                        .withName("gateway")
+                                                                        .build()))
+                                                .pathPrefix("jobs/{{name}}")
+                                                .build()),
+                "HTTPRoute pathPrefix must start with '/'.");
 
         // Test resource validation
         testSuccessDeprecatedResource(
