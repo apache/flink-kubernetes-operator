@@ -35,6 +35,7 @@ import org.apache.flink.kubernetes.operator.api.FlinkSessionJob;
 import org.apache.flink.kubernetes.operator.api.FlinkStateSnapshot;
 import org.apache.flink.kubernetes.operator.api.spec.FlinkDeploymentSpec;
 import org.apache.flink.kubernetes.operator.api.spec.FlinkVersion;
+import org.apache.flink.kubernetes.operator.api.spec.HttpRouteSpec;
 import org.apache.flink.kubernetes.operator.api.spec.IngressSpec;
 import org.apache.flink.kubernetes.operator.api.spec.JobManagerSpec;
 import org.apache.flink.kubernetes.operator.api.spec.JobSpec;
@@ -91,6 +92,8 @@ public class DefaultValidator implements FlinkResourceValidator {
     private static final Set<String> ALLOWED_LOG_CONF_KEYS =
             Set.of(Constants.CONFIG_FILE_LOG4J_NAME, Constants.CONFIG_FILE_LOGBACK_NAME);
 
+    private static final int MIN_PORT = 1, MAX_PORT = 65535;
+
     private final FlinkConfigManager configManager;
     private final AutoscalerValidator autoscalerValidator;
 
@@ -116,6 +119,10 @@ public class DefaultValidator implements FlinkResourceValidator {
                 validateFlinkDeploymentConfig(effectiveConfig),
                 validateIngress(
                         spec.getIngress(),
+                        deployment.getMetadata().getName(),
+                        deployment.getMetadata().getNamespace()),
+                validateHttpRoute(
+                        spec.getHttpRoute(),
                         deployment.getMetadata().getName(),
                         deployment.getMetadata().getNamespace()),
                 validateLogConfig(spec.getLogConfiguration()),
@@ -194,6 +201,40 @@ public class DefaultValidator implements FlinkResourceValidator {
             IngressUtils.getIngressUrl(ingress.getTemplate(), name, namespace);
         } catch (ReconciliationException e) {
             return Optional.of(e.getMessage());
+        }
+
+        return Optional.empty();
+    }
+
+    private Optional<String> validateHttpRoute(HttpRouteSpec route, String name, String namespace) {
+        if (route == null) {
+            return Optional.empty();
+        }
+        if (route.getParentRefs() == null || route.getParentRefs().isEmpty()) {
+            return Optional.of("HTTPRoute parentRefs must not be empty if httpRoute is defined.");
+        }
+        for (var parentRef : route.getParentRefs()) {
+            if (parentRef == null || StringUtils.isNullOrWhitespaceOnly(parentRef.getName())) {
+                return Optional.of("HTTPRoute parentRefs requires a valid Gateway name.");
+            }
+            if (parentRef.getPort() != null
+                    && (parentRef.getPort() < MIN_PORT || parentRef.getPort() > MAX_PORT)) {
+                return Optional.of(
+                        String.format(
+                                "HTTPRoute parentRefs port must be between %d and %d.",
+                                MIN_PORT, MAX_PORT));
+            }
+        }
+        if (route.getHostnames() != null) {
+            for (var hostname : route.getHostnames()) {
+                if (StringUtils.isNullOrWhitespaceOnly(hostname)) {
+                    return Optional.of("HTTPRoute hostnames must not contain blank entries.");
+                }
+            }
+        }
+        if (!StringUtils.isNullOrWhitespaceOnly(route.getPathPrefix())
+                && !route.getPathPrefix().startsWith("/")) {
+            return Optional.of("HTTPRoute pathPrefix must start with '/'.");
         }
 
         return Optional.empty();

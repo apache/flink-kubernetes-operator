@@ -45,3 +45,49 @@ tests:
       apiVersion: rbac.authorization.k8s.io/v1
       kind: ClusterRole
       name: flink-operator
+
+- it: Should not include httproutes rule by default
+  set:
+    rbac:
+      operatorRole:
+        create: true
+  asserts:
+    - notContains:
+        path: rules
+        content:
+          apiGroups:
+            - gateway.networking.k8s.io
+          resources:
+            - httproutes
+          verbs:
+            - get
+            - list
+            - watch
+            - create
+            - update
+            - patch
+            - delete
+
+- it: Should include httproutes rule when `rbac.httpRouteRule.create` is `true`
+  set:
+    rbac:
+      httpRouteRule:
+        create: true
+      operatorRole:
+        create: true
+  asserts:
+    - contains:
+        path: rules
+        content:
+          apiGroups:
+            - gateway.networking.k8s.io
+          resources:
+            - httproutes
+          verbs:
+            - get
+            - list
+            - watch
+            - create
+            - update
+            - patch
+            - delete

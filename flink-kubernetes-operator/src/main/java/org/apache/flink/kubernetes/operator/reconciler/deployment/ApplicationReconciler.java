@@ -43,6 +43,7 @@ import org.apache.flink.kubernetes.operator.service.FlinkService;
 import org.apache.flink.kubernetes.operator.service.SuspendMode;
 import org.apache.flink.kubernetes.operator.utils.EventRecorder;
 import org.apache.flink.kubernetes.operator.utils.FlinkUtils;
+import org.apache.flink.kubernetes.operator.utils.HttpRouteUtils;
 import org.apache.flink.kubernetes.operator.utils.IngressUtils;
 import org.apache.flink.kubernetes.operator.utils.StatusRecorder;
 import org.apache.flink.runtime.highavailability.JobResultStoreOptions;
@@ -218,6 +219,8 @@ public class ApplicationReconciler
 
         IngressUtils.reconcileIngress(
                 ctx, spec, deployConfig, ctx.getKubernetesClient(), eventRecorder);
+        HttpRouteUtils.reconcileHttpRoute(
+                ctx, spec, deployConfig, ctx.getKubernetesClient(), eventRecorder);
     }
 
     private void setJobIdIfNecessary(
@@ -321,6 +324,13 @@ public class ApplicationReconciler
     @Override
     public boolean reconcileOtherChanges(FlinkResourceContext<FlinkDeployment> ctx)
             throws Exception {
+        HttpRouteUtils.reconcileHttpRoute(
+                ctx,
+                ctx.getResource().getSpec(),
+                ctx.getDeployConfig(ctx.getResource().getSpec()),
+                ctx.getKubernetesClient(),
+                eventRecorder);
+
         if (super.reconcileOtherChanges(ctx)) {
             return true;
         }

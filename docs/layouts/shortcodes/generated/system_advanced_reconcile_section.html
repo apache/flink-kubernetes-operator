@@ -27,6 +27,12 @@
             <td>Maximum number of characters of exception text to include in Kubernetes events: the stack trace, task name and failure labels of JobException events, and the message of the Error event for a failed job. The text is truncated by size, regardless of how many lines it spans. Negative values disable the limit.</td>
         </tr>
         <tr>
+            <td><h5>kubernetes.operator.httproute.manage</h5></td>
+            <td style="word-wrap: break-word;">false</td>
+            <td>Boolean</td>
+            <td>Feature flag if operator will manage the HTTPRoute resource. If false, no InformerEventSource will be registered for HTTPRoute, and HTTPRoute won't be created.</td>
+        </tr>
+        <tr>
             <td><h5>kubernetes.operator.ingress.manage</h5></td>
             <td style="word-wrap: break-word;">true</td>
             <td>Boolean</td>

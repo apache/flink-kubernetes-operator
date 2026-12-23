@@ -86,3 +86,57 @@ tests:
       kind: Role
       name: flink-operator
       namespace: flink-operator
+
+- it: Should not include httproutes rule by default
+  set:
+    rbac:
+      create: true
+      operatorRole:
+        create: true
+    watchNamespaces:
+      - ns1
+  documentIndex: 0
+  asserts:
+    - notContains:
+        path: rules
+        content:
+          apiGroups:
+            - gateway.networking.k8s.io
+          resources:
+            - httproutes
+          verbs:
+            - get
+            - list
+            - watch
+            - create
+            - update
+            - patch
+            - delete
+
+- it: Should include httproutes rule when `rbac.httpRouteRule.create` is `true`
+  set:
+    rbac:
+      create: true
+      httpRouteRule:
+        create: true
+      operatorRole:
+        create: true
+    watchNamespaces:
+      - ns1
+  documentIndex: 0
+  asserts:
+    - contains:
+        path: rules
+        content:
+          apiGroups:
+            - gateway.networking.k8s.io
+          resources:
+            - httproutes
+          verbs:
+            - get
+            - list
+            - watch
+            - create
+            - update
+            - patch
+            - delete

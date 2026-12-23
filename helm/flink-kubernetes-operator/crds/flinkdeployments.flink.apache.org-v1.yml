@@ -54,6 +54,42 @@ spec:
                 - "v2_3"
                 - "v2_4"
                 type: "string"
+              httpRoute:
+                properties:
+                  annotations:
+                    additionalProperties:
+                      type: "string"
+                    type: "object"
+                  hostnames:
+                    items:
+                      type: "string"
+                    type: "array"
+                  labels:
+                    additionalProperties:
+                      type: "string"
+                    type: "object"
+                  parentRefs:
+                    items:
+                      properties:
+                        group:
+                          type: "string"
+                        kind:
+                          type: "string"
+                        name:
+                          type: "string"
+                        namespace:
+                          type: "string"
+                        port:
+                          type: "integer"
+                        sectionName:
+                          type: "string"
+                      type: "object"
+                    type: "array"
+                  pathPrefix:
+                    type: "string"
+                  rewritePrefix:
+                    type: "boolean"
+                type: "object"
               image:
                 type: "string"
               imagePullPolicy:

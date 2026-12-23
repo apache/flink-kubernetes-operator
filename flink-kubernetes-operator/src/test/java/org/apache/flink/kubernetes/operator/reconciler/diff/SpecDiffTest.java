@@ -26,6 +26,7 @@ import org.apache.flink.kubernetes.operator.api.spec.ConfigObjectNode;
 import org.apache.flink.kubernetes.operator.api.spec.FlinkDeploymentSpec;
 import org.apache.flink.kubernetes.operator.api.spec.FlinkSessionJobSpec;
 import org.apache.flink.kubernetes.operator.api.spec.FlinkVersion;
+import org.apache.flink.kubernetes.operator.api.spec.HttpRouteSpec;
 import org.apache.flink.kubernetes.operator.api.spec.IngressSpec;
 import org.apache.flink.kubernetes.operator.api.spec.JobState;
 import org.apache.flink.kubernetes.operator.api.spec.KubernetesDeploymentMode;
@@ -81,7 +82,11 @@ public class SpecDiffTest {
         assertEquals(DiffType.IGNORE, diff.getType());
         assertEquals(0, diff.getNumDiffs());
 
-        assertEquals(0, diff.getNumDiffs());
+        right.setHttpRoute(HttpRouteSpec.builder().pathPrefix("/prefix").build());
+        diff = new ReflectiveDiffBuilder<>(KubernetesDeploymentMode.NATIVE, left, right).build();
+        assertEquals(DiffType.IGNORE, diff.getType());
+        assertEquals(1, diff.getNumDiffs());
+
         right.getJob().setUpgradeMode(UpgradeMode.LAST_STATE);
         right.getJob().setAllowNonRestoredState(true);
         right.getJob().setInitialSavepointPath("local:///tmp");
@@ -101,7 +106,7 @@ public class SpecDiffTest {
 
         diff = new ReflectiveDiffBuilder<>(KubernetesDeploymentMode.NATIVE, left, right).build();
         assertEquals(DiffType.IGNORE, diff.getType());
-        assertEquals(8, diff.getNumDiffs());
+        assertEquals(9, diff.getNumDiffs());
 
         right.getFlinkConfiguration()
                 .remove(
@@ -110,19 +115,19 @@ public class SpecDiffTest {
 
         diff = new ReflectiveDiffBuilder<>(KubernetesDeploymentMode.NATIVE, left, right).build();
         assertEquals(DiffType.IGNORE, diff.getType());
-        assertEquals(6, diff.getNumDiffs());
+        assertEquals(7, diff.getNumDiffs());
 
         right.getJob().setParallelism(100);
 
         diff = new ReflectiveDiffBuilder<>(KubernetesDeploymentMode.NATIVE, left, right).build();
         assertEquals(DiffType.UPGRADE, diff.getType());
-        assertEquals(7, diff.getNumDiffs());
+        assertEquals(8, diff.getNumDiffs());
 
         diff =
                 new ReflectiveDiffBuilder<>(KubernetesDeploymentMode.STANDALONE, left, right)
                         .build();
         assertEquals(DiffType.SCALE, diff.getType());
-        assertEquals(7, diff.getNumDiffs());
+        assertEquals(8, diff.getNumDiffs());
 
         right.setImage("flink:greatest");
         right.setImagePullPolicy("never:pull");
@@ -133,7 +138,7 @@ public class SpecDiffTest {
 
         diff = new ReflectiveDiffBuilder<>(KubernetesDeploymentMode.NATIVE, left, right).build();
         assertEquals(DiffType.UPGRADE, diff.getType());
-        assertEquals(13, diff.getNumDiffs());
+        assertEquals(14, diff.getNumDiffs());
 
         right.getJobManager().getResource().setMemory("999m");
         right.getTaskManager().setReplicas(999);
@@ -142,7 +147,7 @@ public class SpecDiffTest {
 
         diff = new ReflectiveDiffBuilder<>(KubernetesDeploymentMode.NATIVE, left, right).build();
         assertEquals(DiffType.UPGRADE, diff.getType());
-        assertEquals(17, diff.getNumDiffs());
+        assertEquals(18, diff.getNumDiffs());
 
         right.getJob().setJarURI("missing.jar");
         right.getJob().setEntryClass("missing.Class");
@@ -151,13 +156,13 @@ public class SpecDiffTest {
 
         diff = new ReflectiveDiffBuilder<>(KubernetesDeploymentMode.NATIVE, left, right).build();
         assertEquals(DiffType.UPGRADE, diff.getType());
-        assertEquals(21, diff.getNumDiffs());
+        assertEquals(22, diff.getNumDiffs());
 
         right.getFlinkConfiguration().put(CoreOptions.FLINK_TM_JVM_OPTIONS.key(), "-Dfoo=bar");
 
         diff = new ReflectiveDiffBuilder<>(KubernetesDeploymentMode.NATIVE, left, right).build();
         assertEquals(DiffType.UPGRADE, diff.getType());
-        assertEquals(22, diff.getNumDiffs());
+        assertEquals(23, diff.getNumDiffs());
         left.setMode(KubernetesDeploymentMode.STANDALONE);
         left.getTaskManager().setReplicas(2);
         left.getTaskManager().getResource().setMemory("1024");

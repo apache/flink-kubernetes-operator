@@ -197,6 +197,9 @@ public class FlinkDeploymentController
         if (flinkConfigManager.getOperatorConfiguration().isManageIngress()) {
             eventSources.add(EventSourceUtils.getIngressInformerEventSource(context));
         }
+        if (flinkConfigManager.getOperatorConfiguration().isManageHttpRoute()) {
+            eventSources.add(EventSourceUtils.getHttpRouteInformerEventSource());
+        }
         if (flinkConfigManager.isSnapshotCrdInstalled()) {
             eventSources.add(
                     EventSourceUtils.getStateSnapshotForFlinkResourceInformerEventSource(context));

@@ -46,6 +46,8 @@ rbac:
   # Set create to true if you are using NodePort type.
   nodesRule:
     create: false
+  httpRouteRule:
+    create: false
   operatorRole:
     create: true
     name: "flink-operator"
