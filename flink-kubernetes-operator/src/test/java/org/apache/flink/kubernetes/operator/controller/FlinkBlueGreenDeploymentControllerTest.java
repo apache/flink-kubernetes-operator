@@ -77,7 +77,9 @@ import static org.apache.flink.kubernetes.operator.api.utils.BaseTestUtils.TEST_
 import static org.apache.flink.kubernetes.operator.config.KubernetesOperatorConfigOptions.BLUEGREEN_ABORT_GRACE_PERIOD;
 import static org.apache.flink.kubernetes.operator.config.KubernetesOperatorConfigOptions.BLUEGREEN_DEPLOYMENT_DELETION_DELAY;
 import static org.apache.flink.kubernetes.operator.config.KubernetesOperatorConfigOptions.BLUEGREEN_RECONCILIATION_RESCHEDULING_INTERVAL;
+import static org.apache.flink.kubernetes.operator.config.KubernetesOperatorConfigOptions.OPERATOR_JOB_RESTART_FAILED;
 import static org.apache.flink.kubernetes.operator.utils.bluegreen.BlueGreenUtils.instantStrToMillis;
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -678,6 +680,104 @@ public class FlinkBlueGreenDeploymentControllerTest {
 
         // Initiate the redeployment
         testTransitionToGreen(rs, customValue, null);
+    }
+
+    @ParameterizedTest
+    @MethodSource("flinkVersionsAndBooleans")
+    public void verifyTransitionAbortedBeforeGracePeriodWhenGreenTerminallyFailed(
+            FlinkVersion flinkVersion, boolean failedBeforeFirstDeployment) throws Exception {
+        var rs = startTransitionToGreen(flinkVersion, Map.of());
+
+        var green = getFlinkDeploymentByName(GREEN_CLUSTER_ID);
+        var greenError = "Green failed: " + UUID.randomUUID();
+        if (failedBeforeFirstDeployment) {
+            simulateRejectedFirstDeployment(green, greenError);
+        } else {
+            simulateTerminalJobFailure(green, greenError);
+        }
+        rs = reconcile(rs.deployment);
+
+        assertThat(rs.reconciledStatus.getBlueGreenState())
+                .isEqualTo(FlinkBlueGreenDeploymentState.ACTIVE_BLUE);
+        assertThat(rs.reconciledStatus.getJobStatus().getState()).isEqualTo(JobStatus.FAILING);
+        assertThat(rs.reconciledStatus.getError())
+                .contains("Aborting deployment '" + GREEN_CLUSTER_ID + "'")
+                .contains(greenError);
+        assertThat(instantStrToMillis(rs.reconciledStatus.getAbortTimestamp())).isZero();
+        assertThat(getFlinkDeploymentByName(GREEN_CLUSTER_ID).getSpec().getJob().getState())
+                .isEqualTo(JobState.SUSPENDED);
+        assertThat(getFlinkDeploymentByName(BLUE_CLUSTER_ID).getSpec().getJob().getState())
+                .isEqualTo(JobState.RUNNING);
+    }
+
+    @ParameterizedTest
+    @MethodSource("flinkVersionsAndBooleans")
+    public void verifyTransitionKeepsWaitingForFailedGreenWhenRestartFailedEnabled(
+            FlinkVersion flinkVersion, boolean fromOperatorConfig) throws Exception {
+        Map<String, String> childFlinkConfiguration = Map.of();
+        if (fromOperatorConfig) {
+            testController =
+                    new TestingFlinkBlueGreenDeploymentController(
+                            new FlinkConfigManager(
+                                    new Configuration().set(OPERATOR_JOB_RESTART_FAILED, true)),
+                            flinkService);
+        } else {
+            childFlinkConfiguration = Map.of(OPERATOR_JOB_RESTART_FAILED.key(), "true");
+        }
+        var rs = startTransitionToGreen(flinkVersion, childFlinkConfiguration);
+
+        simulateTerminalJobFailure(getFlinkDeploymentByName(GREEN_CLUSTER_ID), "Green failed");
+        rs = reconcile(rs.deployment);
+
+        assertThat(rs.reconciledStatus.getBlueGreenState())
+                .isEqualTo(FlinkBlueGreenDeploymentState.TRANSITIONING_TO_GREEN);
+        assertThat(rs.updateControl.getScheduleDelay()).isPresent();
+        assertThat(getFlinkDeploymentByName(GREEN_CLUSTER_ID).getSpec().getJob().getState())
+                .isEqualTo(JobState.RUNNING);
+    }
+
+    static Stream<Arguments> flinkVersionsAndBooleans() {
+        return TestUtils.flinkVersions()
+                .flatMap(
+                        args -> {
+                            FlinkVersion version = (FlinkVersion) args.get()[0];
+                            return Stream.of(
+                                    Arguments.of(version, true), Arguments.of(version, false));
+                        });
+    }
+
+    /**
+     * Deploys Blue, then starts a transition to Green with an abort grace period long enough that
+     * only an immediate abort can end the transition within the test.
+     */
+    private TestingFlinkBlueGreenDeploymentController.BlueGreenReconciliationResult
+            startTransitionToGreen(
+                    FlinkVersion flinkVersion, Map<String, String> extraFlinkConfiguration)
+                    throws Exception {
+        var blueGreenDeployment =
+                buildSessionCluster(
+                        TEST_DEPLOYMENT_NAME,
+                        TEST_NAMESPACE,
+                        flinkVersion,
+                        null,
+                        UpgradeMode.STATELESS);
+        blueGreenDeployment
+                .getSpec()
+                .getConfiguration()
+                .put(BLUEGREEN_ABORT_GRACE_PERIOD.key(), "10 min");
+        blueGreenDeployment
+                .getSpec()
+                .getTemplate()
+                .getSpec()
+                .getFlinkConfiguration()
+                .putAllFrom(extraFlinkConfiguration);
+
+        var rs = executeBasicDeployment(flinkVersion, blueGreenDeployment, false, null);
+        simulateChangeInSpec(rs.deployment, UUID.randomUUID().toString(), 0, null);
+        rs = reconcile(rs.deployment);
+        assertThat(rs.reconciledStatus.getBlueGreenState())
+                .isEqualTo(FlinkBlueGreenDeploymentState.TRANSITIONING_TO_GREEN);
+        return rs;
     }
 
     @ParameterizedTest
@@ -1856,6 +1956,23 @@ public class FlinkBlueGreenDeploymentControllerTest {
                 .getStatus()
                 .getReconciliationStatus()
                 .serializeAndSetLastReconciledSpec(deployment.getSpec(), deployment);
+        kubernetesClient.resource(deployment).update();
+    }
+
+    private void simulateTerminalJobFailure(FlinkDeployment deployment, String error) {
+        deployment.getStatus().getJobStatus().setState(JobStatus.FAILED);
+        deployment.getStatus().getReconciliationStatus().setState(ReconciliationState.DEPLOYED);
+        deployment
+                .getStatus()
+                .getReconciliationStatus()
+                .serializeAndSetLastReconciledSpec(deployment.getSpec(), deployment);
+        deployment.getStatus().setError(error);
+        kubernetesClient.resource(deployment).update();
+    }
+
+    /** The deployment's controller rejected its spec, so it was never deployed. */
+    private void simulateRejectedFirstDeployment(FlinkDeployment deployment, String error) {
+        deployment.getStatus().setError(error);
         kubernetesClient.resource(deployment).update();
     }
 
