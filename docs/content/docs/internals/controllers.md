@@ -348,9 +348,10 @@ The machine always drives toward one of the two terminal states, `ACTIVE_BLUE` o
    └─ ACTIVE_GREEN ────────────► the next TRANSITION runs the mirrored cycle back to Blue
 ```
 
-Four details refine the cycle:
+Five details refine the cycle:
 
 - The abort grace period gates only the transitioning phase, a pending savepoint is waited on indefinitely.
+- A Green that has terminally failed is aborted without waiting out the grace period, unless `kubernetes.operator.job.restart.failed`, read from Green's effective configuration, lets the operator restart its `FAILED` job.
 - A transition requested while the active cluster is not ready is marked failing without being started.
 - An abort of the very first deployment falls back to `INITIALIZING_BLUE`, there is no previous active environment yet.
 - Finalization reschedules immediately, so a spec change that arrived mid-transition is picked up on the very next pass.

@@ -479,6 +479,15 @@ public class BlueGreenDeploymentService {
             }
         }
 
+        if (isTerminallyFailed(context, transitionState.nextDeployment)) {
+            return abortDeployment(
+                    context,
+                    transitionState.nextDeployment,
+                    transitionState.nextState,
+                    transitionState.nextDeployment.getMetadata().getName(),
+                    transitionState.nextDeployment.getStatus().getError());
+        }
+
         if (isFlinkDeploymentReady(transitionState.nextDeployment)) {
             return shouldWeDelete(
                     context,
@@ -642,7 +651,7 @@ public class BlueGreenDeploymentService {
         }
 
         if (abortTimestamp < System.currentTimeMillis()) {
-            return abortDeployment(context, nextDeployment, nextState, deploymentName);
+            return abortDeployment(context, nextDeployment, nextState, deploymentName, null);
         } else {
             return retryDeployment(context, deploymentName);
         }
@@ -665,7 +674,8 @@ public class BlueGreenDeploymentService {
             BlueGreenContext context,
             FlinkDeployment nextDeployment,
             FlinkBlueGreenDeploymentState nextState,
-            String deploymentName) {
+            String deploymentName,
+            @Nullable String childError) {
 
         suspendFlinkDeployment(context, nextDeployment);
 
@@ -678,7 +688,35 @@ public class BlueGreenDeploymentService {
                 String.format(
                         "Aborting deployment '%s', rolling B/G deployment back to %s",
                         deploymentName, previousState);
+        if (childError != null && !childError.isEmpty()) {
+            error = String.format("%s. Deployment error: %s", error, childError);
+        }
         return markDeploymentFailing(context, error);
+    }
+
+    /**
+     * Whether the deployment failed in a way nothing will recover from, so waiting out the abort
+     * grace period is pointless. A FAILED job is the exception when {@code
+     * kubernetes.operator.job.restart.failed} is enabled, since the operator then restarts it.
+     */
+    private static boolean isTerminallyFailed(
+            BlueGreenContext context, FlinkDeployment deployment) {
+        var status = deployment.getStatus();
+        if (status.getLifecycleState() != ResourceLifecycleState.FAILED) {
+            return false;
+        }
+        // A deployment that failed before its first deployment has no job to restart, and no
+        // observe config to read the option from.
+        if (status.getReconciliationStatus().isBeforeFirstDeployment()
+                || status.getJobStatus().getState() != JobStatus.FAILED) {
+            return true;
+        }
+        // Read the option the way the deployment's own reconciler does, so that operator-level
+        // defaults are honored and not only the deployment's flinkConfiguration.
+        return !context.getCtxFactory()
+                .getResourceContext(deployment, context.getJosdkContext())
+                .getObserveConfig()
+                .get(KubernetesOperatorConfigOptions.OPERATOR_JOB_RESTART_FAILED);
     }
 
     @Nonnull
