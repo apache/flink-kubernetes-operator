@@ -69,4 +69,8 @@ else
   exit 1
 fi;
 
+echo "Deleting test B/G resources" $BG_CLUSTER_ID
+kubectl delete --cascade=foreground flinkbluegreendeployments/$BG_CLUSTER_ID &
+wait_for_deleted flinkbluegreendeployments/$BG_CLUSTER_ID ${TIMEOUT}
+
 echo "Successfully run the Flink Blue/Green Deployments test"

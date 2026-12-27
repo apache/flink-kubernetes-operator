@@ -260,9 +260,6 @@ jobs:
           - test_flink_operator_ha.sh
           - test_snapshot.sh
           - test_batch_job.sh
-          - test_bluegreen_stateless.sh
-          - test_bluegreen_laststate.sh
-          - test_bluegreen_ingress_rotation.sh
         exclude:
           - mode: standalone
             test: test_autoscaler.sh
@@ -270,6 +267,23 @@ jobs:
     with:
       java-version: 17
       flink-version: ${{ matrix.flink-version }}
+      test: ${{ matrix.test }}
+      mode: ${{ matrix.mode }}
+  e2e_bluegreen:
+    name: Blue/Green e2e tests
+    needs: e2e_smoke_test
+    strategy:
+      matrix:
+        mode:
+          - "native"
+          - "standalone"
+        test:
+          - test_bluegreen_laststate.sh
+          - test_bluegreen_ingress_rotation.sh
+    uses: ./.github/workflows/e2e.yaml
+    with:
+      java-version: 17
+      flink-version: "v2_2"
       test: ${{ matrix.test }}
       mode: ${{ matrix.mode }}
   e2e_logging:

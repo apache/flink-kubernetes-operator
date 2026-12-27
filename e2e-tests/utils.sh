@@ -81,10 +81,11 @@ function wait_for_status {
 function wait_for_deleted {
   local resource=$1
   local timeout=$2
+  local output
 
   echo "Waiting for $resource to be deleted..."
   for i in $(seq 1 ${timeout}); do
-    if [ -z "$(kubectl get $resource --ignore-not-found -o name)" ]; then
+    if output=$(kubectl get $resource --ignore-not-found -o name) && [ -z "$output" ]; then
       echo "Successfully verified that $resource is deleted."
       return
     fi

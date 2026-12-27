@@ -41,7 +41,7 @@ spec:
       jobManager:
         resources:
           requests:
-            memory: "1024m"
+            memory: "1Gi"
             cpu: "0.5"
       taskManager:
         resources:

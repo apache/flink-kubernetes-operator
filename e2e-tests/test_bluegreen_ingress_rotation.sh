@@ -121,7 +121,7 @@ fi
 echo "Ingress correctly switched back to Blue"
 
 echo "Cleaning up..."
-kubectl delete flinkbluegreendeployments/$BG_CLUSTER_ID &
+kubectl delete --cascade=foreground flinkbluegreendeployments/$BG_CLUSTER_ID &
 wait_for_deleted flinkbluegreendeployments/$BG_CLUSTER_ID ${TIMEOUT}
 
 # The ingress is owned by the BlueGreen deployment, so garbage collected after it
