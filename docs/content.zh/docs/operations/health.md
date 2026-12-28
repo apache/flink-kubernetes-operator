@@ -58,7 +58,7 @@ Canary resources are identified by a special label: `"flink.apache.org/canary": 
 Canary FlinkDeployment:
 
 ```yaml
-apiVersion: flink.apache.org/v1beta1
+apiVersion: flink.acceldata.io/v1beta1
 kind: FlinkDeployment
 metadata:
   name: canary

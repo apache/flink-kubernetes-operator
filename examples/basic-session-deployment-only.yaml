@@ -16,7 +16,7 @@
 # limitations under the License.
 ################################################################################
 
-apiVersion: flink.apache.org/v1beta1
+apiVersion: flink.acceldata.io/v1beta1
 kind: FlinkDeployment
 metadata:
   name: basic-session-deployment-only-example

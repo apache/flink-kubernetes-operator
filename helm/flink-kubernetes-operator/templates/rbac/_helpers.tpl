@@ -126,7 +126,7 @@ rules:
       - patch
       - delete
   - apiGroups:
-      - flink.apache.org
+      - flink.acceldata.io
     resources:
       - flinkbluegreendeployments
       - flinkbluegreendeployments/finalizers
@@ -145,7 +145,7 @@ rules:
       - patch
       - delete
   - apiGroups:
-      - flink.apache.org
+      - flink.acceldata.io
     resources:
       - flinkbluegreendeployments/status
       - flinkdeployments/status

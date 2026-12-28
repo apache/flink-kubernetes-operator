@@ -15,7 +15,7 @@
 #  See the License for the specific language governing permissions and
 # limitations under the License.
 ################################################################################
-apiVersion: flink.apache.org/v1beta1
+apiVersion: flink.acceldata.io/v1beta1
 kind: FlinkStateSnapshot
 metadata:
   name: example-savepoint

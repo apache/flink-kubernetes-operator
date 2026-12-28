@@ -34,7 +34,7 @@ webhooks:
       path: /validate
   failurePolicy: Fail
   rules:
-  - apiGroups: ["flink.apache.org"]
+  - apiGroups: ["flink.acceldata.io"]
     apiVersions: ["*"]
     scope: "Namespaced"
     operations:

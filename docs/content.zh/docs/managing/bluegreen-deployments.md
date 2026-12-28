@@ -54,7 +54,7 @@ Converting an existing `FlinkDeployment` requires three changes to the resource 
 A minimal resource looks like this:
 
 ```yaml
-apiVersion: flink.apache.org/v1beta1
+apiVersion: flink.acceldata.io/v1beta1
 kind: FlinkBlueGreenDeployment
 metadata:
   name: basic-bg-example

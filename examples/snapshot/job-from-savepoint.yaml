@@ -18,7 +18,7 @@
 
 # Create a FlinkStateSnapshot with an already existing savepoint on the FS, and starts a new job with that snapshot.
 
-apiVersion: flink.apache.org/v1beta1
+apiVersion: flink.acceldata.io/v1beta1
 kind: FlinkStateSnapshot
 metadata:
   name: example-savepoint
@@ -29,7 +29,7 @@ spec:
     path: file:///flink-data/savepoints/savepoint-45305c-d867504446e0
 
 ---
-apiVersion: flink.apache.org/v1beta1
+apiVersion: flink.acceldata.io/v1beta1
 kind: FlinkDeployment
 metadata:
   name: example-deployment

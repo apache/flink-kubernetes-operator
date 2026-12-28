@@ -19,7 +19,7 @@ package org.apache.flink.kubernetes.operator.api;
 
 /** Constants used by the CRD. */
 public class CrdConstants {
-    public static final String API_GROUP = "flink.apache.org";
+    public static final String API_GROUP = "flink.acceldata.io";
     public static final String API_VERSION = "v1beta1";
     public static final String KIND_SESSION_JOB = "FlinkSessionJob";
     public static final String KIND_FLINK_DEPLOYMENT = "FlinkDeployment";

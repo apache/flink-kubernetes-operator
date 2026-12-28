@@ -38,7 +38,7 @@ class FlinkConfigurationYamlSupportTest {
     public static final String OLD_CRD_PATH =
             "src/test/resources/pre-flink-configuration-yaml-crd.yml";
     public static final String NEW_CRD_PATH =
-            "../helm/flink-kubernetes-operator/crds/flinkdeployments.flink.apache.org-v1.yml";
+            "../helm/flink-kubernetes-operator/crds/flinkdeployments.flink.acceldata.io-v1.yml";
 
     static KubernetesClient client;
 

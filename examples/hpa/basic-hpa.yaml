@@ -32,6 +32,6 @@ spec:
         type: Utilization
         averageValue: 10Mi
   scaleTargetRef:
-    apiVersion: flink.apache.org/v1beta1
+    apiVersion: flink.acceldata.io/v1beta1
     kind: FlinkDeployment
     name: basic

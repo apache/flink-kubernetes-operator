@@ -32,8 +32,8 @@ Verify the bundle is generated in the target folder. We only need the bundle fol
 1.3.0/
 ├── bundle.Dockerfile
 ├── manifests
-│   ├── flink.apache.org_flinkdeployments.yaml
-│   ├── flink.apache.org_flinksessionjobs.yaml
+│   ├── flink.acceldata.io_flinkdeployments.yaml
+│   ├── flink.acceldata.io_flinksessionjobs.yaml
 │   ├── flink-kubernetes-operator.clusterserviceversion.yaml
 │   ├── flink-operator-config_v1_configmap.yaml
 │   ├── flink-operator-webhook-secret_v1_secret.yaml

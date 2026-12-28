@@ -236,7 +236,7 @@ public class ConfigMapViewTest {
 
     private static OwnerReference ownerReference(String uid) {
         var ownerReference = new OwnerReference();
-        ownerReference.setApiVersion("flink.apache.org/v1beta1");
+        ownerReference.setApiVersion("flink.acceldata.io/v1beta1");
         ownerReference.setKind("FlinkDeployment");
         ownerReference.setName("cr");
         ownerReference.setUid(uid);

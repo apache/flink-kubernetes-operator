@@ -63,10 +63,10 @@ This step upgrades the CRDs for the `FlinkDeployment`, `FlinkBlueGreenDeployment
 It must be completed manually and is not part of the Helm installation logic.
 
 ```sh
-kubectl replace -f helm/flink-kubernetes-operator/crds/flinkdeployments.flink.apache.org-v1.yml
-kubectl replace -f helm/flink-kubernetes-operator/crds/flinkbluegreendeployments.flink.apache.org-v1.yml
-kubectl replace -f helm/flink-kubernetes-operator/crds/flinksessionjobs.flink.apache.org-v1.yml
-kubectl replace -f helm/flink-kubernetes-operator/crds/flinkstatesnapshots.flink.apache.org-v1.yml
+kubectl replace -f helm/flink-kubernetes-operator/crds/flinkdeployments.flink.acceldata.io-v1.yml
+kubectl replace -f helm/flink-kubernetes-operator/crds/flinkbluegreendeployments.flink.acceldata.io-v1.yml
+kubectl replace -f helm/flink-kubernetes-operator/crds/flinksessionjobs.flink.acceldata.io-v1.yml
+kubectl replace -f helm/flink-kubernetes-operator/crds/flinkstatesnapshots.flink.acceldata.io-v1.yml
 ```
 
 {{< hint warning >}}
@@ -117,7 +117,7 @@ In an environment without any `FlinkDeployments`, the operator needs to be unins
 helm uninstall flink-kubernetes-operator
 
 # Delete CRD
-kubectl delete crd flinkdeployments.flink.apache.org
+kubectl delete crd flinkdeployments.flink.acceldata.io
 
 # Now reinstall the operator with the new v1beta1 version
 helm install flink-kubernetes-operator <helm-repo>/flink-kubernetes-operator <custom settings>
@@ -141,7 +141,7 @@ Here is a reference example of upgrading a `basic-checkpoint-ha-example` deploym
 3. Uninstall flink-kubernetes-operator helm chart and the CRD with the old `v1alpha1` version:
     ```sh
     helm uninstall flink-kubernetes-operator
-    kubectl delete crd flinkdeployments.flink.apache.org
+    kubectl delete crd flinkdeployments.flink.acceldata.io
     ```
 4. Reinstall the flink-kubernetes-operator helm chart with the `v1beta1` CRD
     ```sh

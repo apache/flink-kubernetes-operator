@@ -16,7 +16,7 @@
 # limitations under the License.
 ################################################################################
 
-apiVersion: flink.apache.org/v1beta1
+apiVersion: flink.acceldata.io/v1beta1
 kind: FlinkDeployment
 metadata:
   name: basic-session-deployment-example
@@ -35,7 +35,7 @@ spec:
         cpu: "1"
   serviceAccount: flink
 ---
-apiVersion: flink.apache.org/v1beta1
+apiVersion: flink.acceldata.io/v1beta1
 kind: FlinkSessionJob
 metadata:
   name: basic-session-job-example
@@ -47,7 +47,7 @@ spec:
     upgradeMode: stateless
 
 ---
-apiVersion: flink.apache.org/v1beta1
+apiVersion: flink.acceldata.io/v1beta1
 kind: FlinkSessionJob
 metadata:
   name: basic-session-job-example2

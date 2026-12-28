@@ -127,7 +127,7 @@ Every upgrade mode stops the job briefly. When even that pause is unacceptable, 
 A full example using the `last-state` strategy:
 
 ```yaml
-apiVersion: flink.apache.org/v1beta1
+apiVersion: flink.acceldata.io/v1beta1
 kind: FlinkDeployment
 metadata:
   name: basic-checkpoint-ha-example

@@ -57,7 +57,7 @@ The `checkpoint` block carries no fields. The exhaustive, generated field list l
 A savepoint snapshot with every field spelled out, referencing its target job and writing to a custom path:
 
 ```yaml
-apiVersion: flink.apache.org/v1beta1
+apiVersion: flink.acceldata.io/v1beta1
 kind: FlinkStateSnapshot
 metadata:
   name: example-savepoint
@@ -78,7 +78,7 @@ spec:
 A checkpoint snapshot of the same job, the `checkpoint` block stays empty since checkpoints take no parameters:
 
 ```yaml
-apiVersion: flink.apache.org/v1beta1
+apiVersion: flink.acceldata.io/v1beta1
 kind: FlinkStateSnapshot
 metadata:
   name: example-checkpoint

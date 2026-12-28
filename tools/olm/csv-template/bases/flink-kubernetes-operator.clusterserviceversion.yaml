@@ -23,7 +23,7 @@ metadata:
     alm-examples: |-
       [
         {
-          "apiVersion":"flink.apache.org/v1beta1",
+          "apiVersion":"flink.acceldata.io/v1beta1",
           "kind":"FlinkDeployment",
           "metadata":{
               "name":"basic-example"
@@ -55,7 +55,7 @@ metadata:
           }
         },
         {
-          "apiVersion":"flink.apache.org/v1beta1",
+          "apiVersion":"flink.acceldata.io/v1beta1",
           "kind":"FlinkSessionJob",
           "metadata":{
             "name":"basic-session-job-example2"
@@ -96,12 +96,12 @@ spec:
   customresourcedefinitions:
     owned:
     - kind: FlinkDeployment
-      name: flinkdeployments.flink.apache.org
+      name: flinkdeployments.flink.acceldata.io
       version: v1beta1
       displayName: Flink Deployment
       description: The FlinkDeployment CR defines Flink Application and Session cluster deployments
     - kind: FlinkSessionJob
-      name: flinksessionjobs.flink.apache.org
+      name: flinksessionjobs.flink.acceldata.io
       version: v1beta1
       displayName: Flink Session Job
       description: The FlinkSessionJob CR defines the session job on the Session cluster and each Session cluster can run multiple FlinkSessionJob.

@@ -30,7 +30,7 @@ under the License.
 By default the operator does not change how Flink's native Kubernetes integration exposes the Flink Web UI, all the native [service expose types](https://nightlies.apache.org/flink/flink-docs-master/docs/deployment/resource-providers/native_kubernetes/#accessing-flinks-web-ui) remain available. Beyond those, the operator can also create [Ingress](https://kubernetes.io/docs/concepts/services-networking/ingress/) entries for external UI access, generated from the `ingress` field of a `FlinkDeployment`:
 
 ```yaml
-apiVersion: flink.apache.org/v1beta1
+apiVersion: flink.acceldata.io/v1beta1
 kind: FlinkDeployment
 metadata:
   namespace: default

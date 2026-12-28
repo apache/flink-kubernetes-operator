@@ -54,7 +54,7 @@ rules:
       - patch
       - delete
   - apiGroups:
-      - flink.apache.org
+      - flink.acceldata.io
     resources:
       - flinkstatesnapshots
     verbs:

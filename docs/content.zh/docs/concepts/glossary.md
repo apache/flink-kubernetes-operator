@@ -44,7 +44,7 @@ The Java Operator SDK controller for a given custom resource (for example the `F
 
 #### Custom Resource
 
-One of the operator's Kubernetes custom resources in the `flink.apache.org` API group: `FlinkDeployment`, `FlinkSessionJob`, `FlinkStateSnapshot`, or `FlinkBlueGreenDeployment`. See [Custom Resource]({{< ref "docs/custom-resource/overview" >}}).
+One of the operator's Kubernetes custom resources in the `flink.acceldata.io` API group: `FlinkDeployment`, `FlinkSessionJob`, `FlinkStateSnapshot`, or `FlinkBlueGreenDeployment`. See [Custom Resource]({{< ref "docs/custom-resource/overview" >}}).
 
 #### Deployed Config
 

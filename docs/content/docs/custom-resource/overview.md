@@ -26,7 +26,7 @@ under the License.
 
 # Overview
 
-The user-facing API of the Flink Kubernetes Operator is a small set of Kubernetes Custom Resources, all in the `flink.apache.org` API group, version `v1beta1`, and all namespaced:
+The user-facing API of the Flink Kubernetes Operator is a small set of Kubernetes Custom Resources, all in the `flink.acceldata.io` API group, version `v1beta1`, and all namespaced:
 
 | Resource (kind)            | Short name   | Purpose                                                                                       |
 |----------------------------|--------------|-----------------------------------------------------------------------------------------------|
@@ -61,7 +61,7 @@ Each resource is a Kubernetes Custom Resource with the usual `metadata`, `spec` 
 A minimal example of the `FlinkDeployment` kind, short name `flinkdep`:
 
 ```yaml
-apiVersion: flink.apache.org/v1beta1
+apiVersion: flink.acceldata.io/v1beta1
 kind: FlinkDeployment
 metadata:
   namespace: default
@@ -102,7 +102,7 @@ The `status` is written only by the operator and is its reporting contract, with
 A minimal example of the `FlinkSessionJob` kind, short name `sessionjob`:
 
 ```yaml
-apiVersion: flink.apache.org/v1beta1
+apiVersion: flink.acceldata.io/v1beta1
 kind: FlinkSessionJob
 metadata:
   name: basic-session-job-example
@@ -129,7 +129,7 @@ Its `spec.job.jarURI` may point to a remote filesystem, unlike a `FlinkDeploymen
 A minimal example of the `FlinkStateSnapshot` kind, short name `flinksnp`:
 
 ```yaml
-apiVersion: flink.apache.org/v1beta1
+apiVersion: flink.acceldata.io/v1beta1
 kind: FlinkStateSnapshot
 metadata:
   name: example-savepoint
@@ -156,7 +156,7 @@ Exactly one of `savepoint` or `checkpoint` is set. An empty `savepoint: {}` uses
 A minimal example of the `FlinkBlueGreenDeployment` kind, short name `flinkbgdep`:
 
 ```yaml
-apiVersion: flink.apache.org/v1beta1
+apiVersion: flink.acceldata.io/v1beta1
 kind: FlinkBlueGreenDeployment
 metadata:
   name: basic-bg-example

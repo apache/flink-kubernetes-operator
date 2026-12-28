@@ -38,7 +38,7 @@ Four rules govern the templates:
 A full example:
 
 ```yaml
-apiVersion: flink.apache.org/v1beta1
+apiVersion: flink.acceldata.io/v1beta1
 kind: FlinkDeployment
 metadata:
   namespace: default

@@ -39,7 +39,7 @@ import static java.util.Map.entry;
 public class Basic {
     public static void main(String[] args) {
         FlinkDeployment flinkDeployment = new FlinkDeployment();
-        flinkDeployment.setApiVersion("flink.apache.org/v1beta1");
+        flinkDeployment.setApiVersion("flink.acceldata.io/v1beta1");
         flinkDeployment.setKind("FlinkDeployment");
         ObjectMeta objectMeta = new ObjectMeta();
         objectMeta.setName("basic");

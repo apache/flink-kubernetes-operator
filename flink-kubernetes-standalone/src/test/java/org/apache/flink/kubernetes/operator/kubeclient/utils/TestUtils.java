@@ -71,7 +71,7 @@ public class TestUtils {
     public static Map<String, String> generateTestOwnerReferenceMap(String kind) {
         return Map.of(
                 "apiVersion",
-                "flink.apache.org/v1beta1",
+                "flink.acceldata.io/v1beta1",
                 "kind",
                 kind,
                 "name",
