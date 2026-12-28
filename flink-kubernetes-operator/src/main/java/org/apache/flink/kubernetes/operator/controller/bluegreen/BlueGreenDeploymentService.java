@@ -24,14 +24,17 @@ import org.apache.flink.kubernetes.operator.api.bluegreen.BlueGreenDeploymentTyp
 import org.apache.flink.kubernetes.operator.api.bluegreen.BlueGreenDiffType;
 import org.apache.flink.kubernetes.operator.api.lifecycle.ResourceLifecycleState;
 import org.apache.flink.kubernetes.operator.api.spec.JobState;
+import org.apache.flink.kubernetes.operator.api.status.CommonStatus;
 import org.apache.flink.kubernetes.operator.api.status.FlinkBlueGreenDeploymentState;
 import org.apache.flink.kubernetes.operator.api.status.FlinkBlueGreenDeploymentStatus;
+import org.apache.flink.kubernetes.operator.api.status.JobManagerDeploymentStatus;
 import org.apache.flink.kubernetes.operator.api.status.Savepoint;
 import org.apache.flink.kubernetes.operator.api.status.SavepointFormatType;
 import org.apache.flink.kubernetes.operator.api.status.SnapshotTriggerType;
 import org.apache.flink.kubernetes.operator.config.KubernetesOperatorConfigOptions;
 import org.apache.flink.kubernetes.operator.controller.FlinkBlueGreenDeployments;
 import org.apache.flink.kubernetes.operator.controller.FlinkResourceContext;
+import org.apache.flink.kubernetes.operator.reconciler.ReconciliationUtils;
 import org.apache.flink.kubernetes.operator.utils.IngressUtils;
 import org.apache.flink.kubernetes.operator.utils.bluegreen.BlueGreenUtils;
 import org.apache.flink.util.Preconditions;
@@ -479,15 +482,6 @@ public class BlueGreenDeploymentService {
             }
         }
 
-        if (isTerminallyFailed(context, transitionState.nextDeployment)) {
-            return abortDeployment(
-                    context,
-                    transitionState.nextDeployment,
-                    transitionState.nextState,
-                    transitionState.nextDeployment.getMetadata().getName(),
-                    transitionState.nextDeployment.getStatus().getError());
-        }
-
         if (isFlinkDeploymentReady(transitionState.nextDeployment)) {
             return shouldWeDelete(
                     context,
@@ -650,6 +644,15 @@ public class BlueGreenDeploymentService {
             throw new IllegalStateException("Unexpected abortTimestamp == 0");
         }
 
+        if (!isChildSuspended(nextDeployment) && isTerminalDeployment(context, nextDeployment)) {
+            return abortDeployment(
+                    context,
+                    nextDeployment,
+                    nextState,
+                    deploymentName,
+                    nextDeployment.getStatus().getError());
+        }
+
         if (abortTimestamp < System.currentTimeMillis()) {
             return abortDeployment(context, nextDeployment, nextState, deploymentName, null);
         } else {
@@ -694,29 +697,38 @@ public class BlueGreenDeploymentService {
         return markDeploymentFailing(context, error);
     }
 
-    /**
-     * Whether the deployment failed in a way nothing will recover from, so waiting out the abort
-     * grace period is pointless. A FAILED job is the exception when {@code
-     * kubernetes.operator.job.restart.failed} is enabled, since the operator then restarts it.
-     */
-    private static boolean isTerminallyFailed(
+    private static boolean isTerminalDeployment(
             BlueGreenContext context, FlinkDeployment deployment) {
-        var status = deployment.getStatus();
-        if (status.getLifecycleState() != ResourceLifecycleState.FAILED) {
+        final var status = deployment.getStatus();
+        // The child may be retrying its first deployment or reporting an older spec.
+        if (status.getReconciliationStatus().isBeforeFirstDeployment()
+                || !Objects.equals(
+                        status.getObservedGeneration(), deployment.getMetadata().getGeneration())) {
             return false;
         }
-        // A deployment that failed before its first deployment has no job to restart, and no
-        // observe config to read the option from.
-        if (status.getReconciliationStatus().isBeforeFirstDeployment()
-                || status.getJobStatus().getState() != JobStatus.FAILED) {
-            return true;
-        }
-        // Read the option the way the deployment's own reconciler does, so that operator-level
-        // defaults are honored and not only the deployment's flinkConfiguration.
-        return !context.getCtxFactory()
-                .getResourceContext(deployment, context.getJosdkContext())
-                .getObserveConfig()
-                .get(KubernetesOperatorConfigOptions.OPERATOR_JOB_RESTART_FAILED);
+        return switch (status.getLifecycleState()) {
+            case FAILED -> {
+                if (status.getJobStatus().getState() == JobStatus.FAILED) {
+                    yield !context.getCtxFactory()
+                            .getResourceContext(deployment, context.getJosdkContext())
+                            .getObserveConfig()
+                            .get(KubernetesOperatorConfigOptions.OPERATOR_JOB_RESTART_FAILED);
+                }
+                final var jmStatus = status.getJobManagerDeploymentStatus();
+                final var error = status.getError();
+                yield (jmStatus == JobManagerDeploymentStatus.MISSING
+                                || jmStatus == JobManagerDeploymentStatus.ERROR)
+                        && error != null
+                        && (error.contains(CommonStatus.MSG_MANUAL_RESTORE_REQUIRED)
+                                || error.contains(
+                                        CommonStatus.MSG_JOB_FINISHED_OR_CONFIGMAPS_DELETED)
+                                || error.contains(CommonStatus.MSG_HA_METADATA_NOT_AVAILABLE));
+            }
+                // External cancellation suspends only the reconciled spec.
+            case SUSPENDED -> status.getJobStatus().getState() == JobStatus.CANCELED;
+            case DEPLOYED, STABLE, ROLLED_BACK -> ReconciliationUtils.isJobInTerminalState(status);
+            default -> false;
+        };
     }
 
     @Nonnull
