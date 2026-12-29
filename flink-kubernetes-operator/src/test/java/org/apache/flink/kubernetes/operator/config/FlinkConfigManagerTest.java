@@ -54,6 +54,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.regex.Matcher;
 
 import static org.apache.flink.kubernetes.operator.config.KubernetesOperatorConfigOptions.OPERATOR_WATCHED_NAMESPACES;
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -264,7 +265,8 @@ public class FlinkConfigManagerTest {
             Set<String> namespaces =
                     configManager.getOperatorConfiguration().getWatchedNamespaces();
             // expect namespaces to be those defined from env var
-            Assertions.assertArrayEquals(new String[] {"ns2", "ns3"}, namespaces.toArray());
+            // the namespaces are a HashSet, so compare them as a set
+            assertThat(namespaces).containsExactlyInAnyOrder("ns2", "ns3");
         } finally {
             TestUtils.setEnv(originalEnv);
         }
