@@ -54,32 +54,34 @@ class AutoScalerEventHandlerTest {
     @MethodSource("localesProvider")
     void testScalingReport(Locale locale) {
         Locale.setDefault(locale);
-        var expectedJson =
+        final var header = "Scaling execution enabled, begin scaling vertices:";
+        final var entry1 =
                 String.format(
-                        "Scaling execution enabled, begin scaling vertices:"
-                                + "{ Vertex ID ea632d67b7d595e5b851708ae9ad79d6 | Parallelism 3 -> 1 | "
-                                + "Processing capacity %.2f -> %.2f | Target data rate %.2f}"
-                                + "{ Vertex ID bc764cd8ddf7a0cff126f51c16239658 | Parallelism 4 -> 2 | "
-                                + "Processing capacity %.2f -> %.2f | Target data rate %.2f}"
-                                + "{ Vertex ID 0a448493b4782967b150582570326227 | Parallelism 5 -> 8 | "
+                        "{ Vertex ID ea632d67b7d595e5b851708ae9ad79d6 | Parallelism 3 -> 1 | "
                                 + "Processing capacity %.2f -> %.2f | Target data rate %.2f}",
-                        12424.68,
-                        123.40,
-                        403.67,
-                        Double.POSITIVE_INFINITY,
-                        Double.POSITIVE_INFINITY,
-                        812.58,
-                        404.73,
-                        645.00,
-                        404.27);
+                        12424.68, 123.40, 403.67);
+        final var entry2 =
+                String.format(
+                        "{ Vertex ID bc764cd8ddf7a0cff126f51c16239658 | Parallelism 4 -> 2 | "
+                                + "Processing capacity %.2f -> %.2f | Target data rate %.2f}",
+                        Double.POSITIVE_INFINITY, Double.POSITIVE_INFINITY, 812.58);
+        final var entry3 =
+                String.format(
+                        "{ Vertex ID 0a448493b4782967b150582570326227 | Parallelism 5 -> 8 | "
+                                + "Processing capacity %.2f -> %.2f | Target data rate %.2f}",
+                        404.73, 645.00, 404.27);
+        final var expectedJson = header + entry1 + entry2 + entry3;
 
         final var scalingSummaries = buildScalingSummaries();
-        assertThat(
-                        AutoScalerEventHandler.scalingReport(
-                                scalingSummaries,
-                                AutoScalerEventHandler
-                                        .SCALING_SUMMARY_HEADER_SCALING_EXECUTION_ENABLED))
-                .isEqualTo(expectedJson);
+        // the summaries are in a HashMap, so the report lists the vertices in no particular order
+        final var report =
+                AutoScalerEventHandler.scalingReport(
+                        scalingSummaries,
+                        AutoScalerEventHandler.SCALING_SUMMARY_HEADER_SCALING_EXECUTION_ENABLED);
+        assertThat(report)
+                .startsWith(header)
+                .contains(entry1, entry2, entry3)
+                .hasSameSizeAs(expectedJson);
 
         assertThat(AutoscalerEventUtils.parseVertexScalingReports(expectedJson))
                 .containsExactlyInAnyOrderElementsOf(buildExpectedScalingResults());
