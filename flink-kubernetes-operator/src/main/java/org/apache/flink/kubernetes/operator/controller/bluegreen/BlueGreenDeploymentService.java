@@ -53,6 +53,7 @@ import static org.apache.flink.kubernetes.operator.controller.bluegreen.BlueGree
 import static org.apache.flink.kubernetes.operator.controller.bluegreen.BlueGreenKubernetesService.isFlinkDeploymentReady;
 import static org.apache.flink.kubernetes.operator.controller.bluegreen.BlueGreenKubernetesService.suspendFlinkDeployment;
 import static org.apache.flink.kubernetes.operator.utils.bluegreen.BlueGreenUtils.fetchSavepointInfo;
+import static org.apache.flink.kubernetes.operator.utils.bluegreen.BlueGreenUtils.getAbortGracePeriod;
 import static org.apache.flink.kubernetes.operator.utils.bluegreen.BlueGreenUtils.getReconciliationReschedInterval;
 import static org.apache.flink.kubernetes.operator.utils.bluegreen.BlueGreenUtils.getSpecDiff;
 import static org.apache.flink.kubernetes.operator.utils.bluegreen.BlueGreenUtils.instantStrToMillis;
@@ -139,6 +140,17 @@ public class BlueGreenDeploymentService {
             }
 
             if (currentFlinkDeployment != null && isFlinkDeploymentReady(currentFlinkDeployment)) {
+                if (specDiff == BlueGreenDiffType.TRANSITION
+                        || specDiff == BlueGreenDiffType.SAVEPOINT_REDEPLOY) {
+                    FlinkDeployment leftover =
+                            getLeftoverNextDeployment(context, currentBlueGreenDeploymentType);
+                    if (leftover != null) {
+                        // The spec is intentionally not marked as reconciled, the transition
+                        // starts once the leftover deployment is gone
+                        return deleteLeftoverDeployment(context, leftover);
+                    }
+                }
+
                 if (specDiff == BlueGreenDiffType.TRANSITION) {
                     boolean savepointTriggered = false;
                     try {
@@ -212,6 +224,70 @@ public class BlueGreenDeploymentService {
         }
 
         return UpdateControl.noUpdate();
+    }
+
+    /**
+     * A transition must create the next deployment as a new resource. A deployment of that color
+     * left over from an aborted transition would be updated in place instead and resume from its
+     * own stop-savepoint or HA metadata, ignoring initialSavepointPath.
+     *
+     * @return the deployment of the color the transition is about to create, or null if none exists
+     */
+    private FlinkDeployment getLeftoverNextDeployment(
+            BlueGreenContext context, BlueGreenDeploymentType currentBlueGreenDeploymentType) {
+        var nextType =
+                calculateTransition(currentBlueGreenDeploymentType).nextBlueGreenDeploymentType;
+        return context.getDeploymentByType(nextType);
+    }
+
+    /**
+     * Deletes the leftover deployment, which cancels its job and removes its HA metadata, and waits
+     * until it is gone. The wait is bounded by the abort grace period, counted from the moment the
+     * deletion was requested: past it the Blue/Green deployment is marked failing with the reason.
+     * The transition is never started while the leftover exists, it starts on the first
+     * reconciliation after the leftover is gone.
+     */
+    private UpdateControl<FlinkBlueGreenDeployment> deleteLeftoverDeployment(
+            BlueGreenContext context, FlinkDeployment leftover) {
+        var leftoverName = leftover.getMetadata().getName();
+        var deletionTimestamp = leftover.getMetadata().getDeletionTimestamp();
+        long reschedInterval = getReconciliationReschedInterval(context);
+
+        if (deletionTimestamp == null) {
+            if (!deleteFlinkDeployment(leftover, context)) {
+                LOG.info("Leftover FlinkDeployment '{}' not deleted, will retry", leftoverName);
+                return UpdateControl.<FlinkBlueGreenDeployment>noUpdate()
+                        .rescheduleAfter(RETRY_DELAY_MS);
+            }
+            LOG.info(
+                    "Deleting leftover FlinkDeployment '{}' before starting the transition",
+                    leftoverName);
+            return UpdateControl.<FlinkBlueGreenDeployment>noUpdate()
+                    .rescheduleAfter(reschedInterval);
+        }
+
+        long waitLimit = getAbortGracePeriod(context);
+        long waited = System.currentTimeMillis() - instantStrToMillis(deletionTimestamp);
+        if (waited <= waitLimit) {
+            LOG.info(
+                    "Waiting for FlinkDeployment '{}' to be deleted before starting the transition",
+                    leftoverName);
+            return UpdateControl.<FlinkBlueGreenDeployment>noUpdate()
+                    .rescheduleAfter(reschedInterval);
+        }
+
+        var error =
+                String.format(
+                        "FlinkDeployment '%s', left over from an aborted transition, is still"
+                                + " being deleted after %d seconds. The transition starts once it"
+                                + " is gone",
+                        leftoverName, waitLimit / 1000);
+        if (error.equals(context.getDeploymentStatus().getError())) {
+            // Already reported, keep checking without patching the status again
+            return UpdateControl.<FlinkBlueGreenDeployment>noUpdate()
+                    .rescheduleAfter(reschedInterval);
+        }
+        return markDeploymentFailing(context, error).rescheduleAfter(reschedInterval);
     }
 
     private boolean isChildSuspended(FlinkDeployment deployment) {
