@@ -118,15 +118,15 @@ public class BlueGreenDeploymentService {
             // IGNORE, the baton is never consumed and it outlives the JobManager's completed
             // operation cache - so the next real transition, possibly days later, fetches a
             // trigger the JobManager no longer knows and fails before it starts. No pending diff
-            // means any stored trigger id is stale: drop it with the other transition markers.
+            // means any stored trigger id is stale: drop it.
             LOG.info(
                     "Clearing stale savepoint trigger id '{}' for '{}': the transition it belonged"
                             + " to was reverted before the savepoint was consumed.",
                     context.getDeploymentStatus().getSavepointTriggerId(),
                     context.getDeploymentName());
-            resetTransitionMarkers(context.getDeploymentStatus());
-            return patchStatusUpdateControl(context, null, null, null)
-                    .rescheduleAfter(getReconciliationReschedInterval(context));
+            context.getDeploymentStatus().setSavepointTriggerId(null);
+            // Nothing else happens without a pending diff, the patch only stores the cleared id
+            return patchStatusUpdateControl(context, null, null, null);
         }
 
         if (specDiff != BlueGreenDiffType.IGNORE) {
