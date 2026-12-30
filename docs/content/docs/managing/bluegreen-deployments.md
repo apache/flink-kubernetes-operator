@@ -154,7 +154,11 @@ Traffic switching happens through the active ingress: when a transition complete
 
 A new deployment is considered successful when its job reports `RUNNING` and the child resource reaches the `STABLE` lifecycle state ([Status and Lifecycle]({{< ref "docs/custom-resource/status-and-lifecycle" >}})). During a transition the controller re-checks these conditions on the rescheduling interval, and the new deployment has the length of the abort grace period to meet them.
 
-If the grace period expires first, the transition is aborted:
+The controller aborts the transition when the grace period expires. It aborts earlier if the incoming job reaches `FINISHED`, reaches `FAILED` with `kubernetes.operator.job.restart.failed` disabled, or encounters an unrecoverable JobManager error.
+
+On early abort, the controller includes the incoming deployment's error in the parent status when available. Errors before the first deployment and pending suspensions remain subject to the grace period.
+
+When a transition is aborted:
 
 - The incoming deployment is suspended and kept for inspection, it is not deleted.
 - The previous deployment simply keeps serving, it was never stopped during the transition.

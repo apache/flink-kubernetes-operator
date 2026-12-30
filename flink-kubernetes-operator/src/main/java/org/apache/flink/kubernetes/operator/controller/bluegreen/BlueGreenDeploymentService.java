@@ -24,8 +24,10 @@ import org.apache.flink.kubernetes.operator.api.bluegreen.BlueGreenDeploymentTyp
 import org.apache.flink.kubernetes.operator.api.bluegreen.BlueGreenDiffType;
 import org.apache.flink.kubernetes.operator.api.lifecycle.ResourceLifecycleState;
 import org.apache.flink.kubernetes.operator.api.spec.JobState;
+import org.apache.flink.kubernetes.operator.api.status.CommonStatus;
 import org.apache.flink.kubernetes.operator.api.status.FlinkBlueGreenDeploymentState;
 import org.apache.flink.kubernetes.operator.api.status.FlinkBlueGreenDeploymentStatus;
+import org.apache.flink.kubernetes.operator.api.status.JobManagerDeploymentStatus;
 import org.apache.flink.kubernetes.operator.api.status.Savepoint;
 import org.apache.flink.kubernetes.operator.api.status.SavepointFormatType;
 import org.apache.flink.kubernetes.operator.api.status.SnapshotTriggerType;
@@ -641,8 +643,17 @@ public class BlueGreenDeploymentService {
             throw new IllegalStateException("Unexpected abortTimestamp == 0");
         }
 
+        if (!isChildSuspended(nextDeployment) && isTerminalDeployment(context, nextDeployment)) {
+            return abortDeployment(
+                    context,
+                    nextDeployment,
+                    nextState,
+                    deploymentName,
+                    nextDeployment.getStatus().getError());
+        }
+
         if (abortTimestamp < System.currentTimeMillis()) {
-            return abortDeployment(context, nextDeployment, nextState, deploymentName);
+            return abortDeployment(context, nextDeployment, nextState, deploymentName, null);
         } else {
             return retryDeployment(context, deploymentName);
         }
@@ -665,7 +676,8 @@ public class BlueGreenDeploymentService {
             BlueGreenContext context,
             FlinkDeployment nextDeployment,
             FlinkBlueGreenDeploymentState nextState,
-            String deploymentName) {
+            String deploymentName,
+            @Nullable String childError) {
 
         suspendFlinkDeployment(context, nextDeployment);
 
@@ -678,7 +690,43 @@ public class BlueGreenDeploymentService {
                 String.format(
                         "Aborting deployment '%s', rolling B/G deployment back to %s",
                         deploymentName, previousState);
+        if (childError != null && !childError.isEmpty()) {
+            error = String.format("%s. Deployment error: %s", error, childError);
+        }
         return markDeploymentFailing(context, error);
+    }
+
+    private static boolean isTerminalDeployment(
+            BlueGreenContext context, FlinkDeployment deployment) {
+        final var status = deployment.getStatus();
+        // The child may be retrying its first deployment or reporting an older spec.
+        if (status.getReconciliationStatus().isBeforeFirstDeployment()
+                || !Objects.equals(
+                        status.getObservedGeneration(), deployment.getMetadata().getGeneration())) {
+            return false;
+        }
+        return switch (status.getLifecycleState()) {
+            case FAILED -> {
+                if (status.getJobStatus().getState() == JobStatus.FAILED) {
+                    yield !context.getCtxFactory()
+                            .getResourceContext(deployment, context.getJosdkContext())
+                            .getObserveConfig()
+                            .get(KubernetesOperatorConfigOptions.OPERATOR_JOB_RESTART_FAILED);
+                }
+                final var jmStatus = status.getJobManagerDeploymentStatus();
+                final var error = status.getError();
+                yield (jmStatus == JobManagerDeploymentStatus.MISSING
+                                || jmStatus == JobManagerDeploymentStatus.ERROR)
+                        && error != null
+                        && (error.contains(CommonStatus.MSG_MANUAL_RESTORE_REQUIRED)
+                                || error.contains(
+                                        CommonStatus.MSG_JOB_FINISHED_OR_CONFIGMAPS_DELETED)
+                                || error.contains(CommonStatus.MSG_HA_METADATA_NOT_AVAILABLE));
+            }
+            case DEPLOYED, STABLE, ROLLED_BACK -> status.getJobStatus().getState()
+                    == JobStatus.FINISHED;
+            default -> false;
+        };
     }
 
     @Nonnull
