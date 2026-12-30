@@ -688,7 +688,7 @@ public class FlinkBlueGreenDeploymentControllerTest {
     @ParameterizedTest
     @EnumSource(
             value = JobStatus.class,
-            names = {"FAILED", "CANCELED", "FINISHED"})
+            names = {"FAILED", "FINISHED"})
     public void verifyTransitionAbortedBeforeGracePeriodForTerminalJob(JobStatus state)
             throws Exception {
         var rs = startTransitionToGreen(FlinkVersion.v1_20, Map.of());
@@ -761,24 +761,26 @@ public class FlinkBlueGreenDeploymentControllerTest {
     }
 
     @Test
-    public void verifyExternalCancellationAbortsWhileGreenIsDesiredRunning() throws Exception {
+    public void verifyExternalCancellationWaitsForResubmit() throws Exception {
         var rs = startTransitionToGreen(FlinkVersion.v1_20, Map.of());
         var green = getFlinkDeploymentByName(GREEN_CLUSTER_ID);
-        // JobStatusObserver marks the reconciled spec suspended on external cancellation.
+        // JobStatusObserver marks the reconciled spec suspended on external cancellation, and the
+        // operator then resubmits the job since the desired state is still RUNNING.
         green.getSpec().getJob().setState(JobState.SUSPENDED);
         simulateDeployedJob(green, JobStatus.CANCELED, null);
-        assertThat(getFlinkDeploymentByName(GREEN_CLUSTER_ID).getSpec().getJob().getState())
-                .isEqualTo(JobState.RUNNING);
         rs = reconcile(rs.deployment);
         assertThat(rs.reconciledStatus.getBlueGreenState())
-                .isEqualTo(FlinkBlueGreenDeploymentState.ACTIVE_BLUE);
+                .isEqualTo(FlinkBlueGreenDeploymentState.TRANSITIONING_TO_GREEN);
+        assertThat(rs.updateControl.getScheduleDelay()).isPresent();
+        assertThat(getFlinkDeploymentByName(GREEN_CLUSTER_ID).getSpec().getJob().getState())
+                .isEqualTo(JobState.RUNNING);
     }
 
     @Test
     public void verifyTerminalJobFromPreviousGenerationDoesNotAbort() throws Exception {
         var rs = startTransitionToGreen(FlinkVersion.v1_20, Map.of());
         var green = getFlinkDeploymentByName(GREEN_CLUSTER_ID);
-        simulateDeployedJob(green, JobStatus.CANCELED, null);
+        simulateDeployedJob(green, JobStatus.FINISHED, null);
         green = getFlinkDeploymentByName(GREEN_CLUSTER_ID);
         green.getSpec().getJob().setParallelism(3);
         kubernetesClient.resource(green).update();

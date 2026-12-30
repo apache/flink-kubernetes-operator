@@ -34,7 +34,6 @@ import org.apache.flink.kubernetes.operator.api.status.SnapshotTriggerType;
 import org.apache.flink.kubernetes.operator.config.KubernetesOperatorConfigOptions;
 import org.apache.flink.kubernetes.operator.controller.FlinkBlueGreenDeployments;
 import org.apache.flink.kubernetes.operator.controller.FlinkResourceContext;
-import org.apache.flink.kubernetes.operator.reconciler.ReconciliationUtils;
 import org.apache.flink.kubernetes.operator.utils.IngressUtils;
 import org.apache.flink.kubernetes.operator.utils.bluegreen.BlueGreenUtils;
 import org.apache.flink.util.Preconditions;
@@ -724,9 +723,8 @@ public class BlueGreenDeploymentService {
                                         CommonStatus.MSG_JOB_FINISHED_OR_CONFIGMAPS_DELETED)
                                 || error.contains(CommonStatus.MSG_HA_METADATA_NOT_AVAILABLE));
             }
-                // External cancellation suspends only the reconciled spec.
-            case SUSPENDED -> status.getJobStatus().getState() == JobStatus.CANCELED;
-            case DEPLOYED, STABLE, ROLLED_BACK -> ReconciliationUtils.isJobInTerminalState(status);
+            case DEPLOYED, STABLE, ROLLED_BACK -> status.getJobStatus().getState()
+                    == JobStatus.FINISHED;
             default -> false;
         };
     }
