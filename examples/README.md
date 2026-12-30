@@ -108,6 +108,10 @@ For running Flink SQL scripts check this [example](flink-sql-runner-example/READ
 
 For running Flink Python jobs check this [example](flink-python-example/README.md).
 
+### MiniCluster
+
+For running a Flink job in a single pod using a `FlinkMiniCluster` check this [example](flink-minicluster-example/README.md).
+
 ### Advanced examples
 
 There are typical requirements for production systems and the examples below contain configuration files
