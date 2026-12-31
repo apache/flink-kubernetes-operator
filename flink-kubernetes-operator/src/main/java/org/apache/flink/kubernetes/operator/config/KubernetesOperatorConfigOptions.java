@@ -920,4 +920,47 @@ public class KubernetesOperatorConfigOptions {
                     .defaultValue(Duration.ofMillis(0))
                     .withDescription(
                             "Configurable delay before deleting a deployment after being marked done.");
+
+    @Documentation.Section(SECTION_BLUEGREEN)
+    public static final ConfigOption<Boolean> BLUEGREEN_SOURCE_DRAIN_ENABLED =
+            operatorConfig("bluegreen.source-drain.enabled")
+                    .booleanType()
+                    .defaultValue(false)
+                    .withDescription(
+                            "If enabled, the previous deployment is kept running until the new deployment has"
+                                    + " drained its source backlog (no pending records), instead of being deleted as"
+                                    + " soon as the new deployment is ready. A deployment restored from a savepoint is"
+                                    + " ready while it still replays the records that arrived since that savepoint, so"
+                                    + " its output is behind until it has caught up. Both deployments emit while the"
+                                    + " previous one is kept, so the sinks should tolerate duplicates. A source that reports"
+                                    + " no pendingRecords counts as drained only if it has emitted nothing for the"
+                                    + " confirmation window (sourceIdleTime); a job with a source that reports neither"
+                                    + " never confirms as drained and the transition is aborted once"
+                                    + " bluegreen.source-drain.timeout expires.");
+
+    @Documentation.Section(SECTION_BLUEGREEN)
+    public static final ConfigOption<Duration> BLUEGREEN_SOURCE_DRAIN_TIMEOUT =
+            operatorConfig("bluegreen.source-drain.timeout")
+                    .durationType()
+                    .defaultValue(Duration.ofMinutes(30))
+                    .withDescription(
+                            "The max time to wait for the new deployment to drain its source backlog when"
+                                    + " bluegreen.source-drain.enabled is set, measured from the moment"
+                                    + " the new deployment became ready. If exceeded, the transition is aborted: the"
+                                    + " new deployment is suspended and the previous one remains active.");
+
+    @Documentation.Section(SECTION_BLUEGREEN)
+    public static final ConfigOption<Duration> BLUEGREEN_SOURCE_DRAIN_CONFIRMATION_WINDOW =
+            operatorConfig("bluegreen.source-drain.confirmation-window")
+                    .durationType()
+                    .defaultValue(Duration.ofSeconds(30))
+                    .withDescription(
+                            "How long the new deployment's backlog must be read as continuously empty before it"
+                                    + " counts as drained when bluegreen.source-drain.enabled is set. The"
+                                    + " window is measured from the first zero reading of the current incarnation of"
+                                    + " the job - never from wall time alone: a single reading is not evidence, since"
+                                    + " sources initialise pendingRecords lazily and a restart wipes the gauge. The"
+                                    + " window restarts whenever a non-zero backlog is read, no source reports the"
+                                    + " metric, the job or one of its source vertices restarts, or the set of"
+                                    + " reporting sources changes.");
 }
