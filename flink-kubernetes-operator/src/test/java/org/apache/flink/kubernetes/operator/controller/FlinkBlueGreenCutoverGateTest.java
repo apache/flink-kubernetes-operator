@@ -32,11 +32,11 @@ import java.util.UUID;
 import static org.apache.flink.kubernetes.operator.api.utils.BaseTestUtils.TEST_DEPLOYMENT_NAME;
 import static org.apache.flink.kubernetes.operator.api.utils.BaseTestUtils.TEST_NAMESPACE;
 import static org.apache.flink.kubernetes.operator.config.KubernetesOperatorConfigOptions.BLUEGREEN_ABORT_GRACE_PERIOD;
-import static org.apache.flink.kubernetes.operator.config.KubernetesOperatorConfigOptions.BLUEGREEN_CUTOVER_DRAIN_CONFIRMATION_WINDOW;
-import static org.apache.flink.kubernetes.operator.config.KubernetesOperatorConfigOptions.BLUEGREEN_CUTOVER_DRAIN_TIMEOUT;
-import static org.apache.flink.kubernetes.operator.config.KubernetesOperatorConfigOptions.BLUEGREEN_CUTOVER_WAIT_FOR_SOURCE_DRAIN;
 import static org.apache.flink.kubernetes.operator.config.KubernetesOperatorConfigOptions.BLUEGREEN_DEPLOYMENT_DELETION_DELAY;
 import static org.apache.flink.kubernetes.operator.config.KubernetesOperatorConfigOptions.BLUEGREEN_RECONCILIATION_RESCHEDULING_INTERVAL;
+import static org.apache.flink.kubernetes.operator.config.KubernetesOperatorConfigOptions.BLUEGREEN_SOURCE_DRAIN_CONFIRMATION_WINDOW;
+import static org.apache.flink.kubernetes.operator.config.KubernetesOperatorConfigOptions.BLUEGREEN_SOURCE_DRAIN_ENABLED;
+import static org.apache.flink.kubernetes.operator.config.KubernetesOperatorConfigOptions.BLUEGREEN_SOURCE_DRAIN_TIMEOUT;
 import static org.apache.flink.kubernetes.operator.utils.bluegreen.BlueGreenUtils.millisToInstantStr;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
@@ -63,9 +63,9 @@ public class FlinkBlueGreenCutoverGateTest extends FlinkBlueGreenDeploymentContr
                         UpgradeMode.SAVEPOINT);
 
         Map<String, String> configuration = blueGreenDeployment.getSpec().getConfiguration();
-        configuration.put(BLUEGREEN_CUTOVER_WAIT_FOR_SOURCE_DRAIN.key(), "true");
-        configuration.put(BLUEGREEN_CUTOVER_DRAIN_TIMEOUT.key(), "60000");
-        configuration.put(BLUEGREEN_CUTOVER_DRAIN_CONFIRMATION_WINDOW.key(), "300");
+        configuration.put(BLUEGREEN_SOURCE_DRAIN_ENABLED.key(), "true");
+        configuration.put(BLUEGREEN_SOURCE_DRAIN_TIMEOUT.key(), "60000");
+        configuration.put(BLUEGREEN_SOURCE_DRAIN_CONFIRMATION_WINDOW.key(), "300");
         configuration.put(BLUEGREEN_DEPLOYMENT_DELETION_DELAY.key(), "0");
         configuration.put(BLUEGREEN_RECONCILIATION_RESCHEDULING_INTERVAL.key(), "100");
         configuration.put(BLUEGREEN_ABORT_GRACE_PERIOD.key(), "60000");
@@ -135,8 +135,8 @@ public class FlinkBlueGreenCutoverGateTest extends FlinkBlueGreenDeploymentContr
                         UpgradeMode.SAVEPOINT);
 
         Map<String, String> configuration = blueGreenDeployment.getSpec().getConfiguration();
-        configuration.put(BLUEGREEN_CUTOVER_WAIT_FOR_SOURCE_DRAIN.key(), "true");
-        configuration.put(BLUEGREEN_CUTOVER_DRAIN_TIMEOUT.key(), "500");
+        configuration.put(BLUEGREEN_SOURCE_DRAIN_ENABLED.key(), "true");
+        configuration.put(BLUEGREEN_SOURCE_DRAIN_TIMEOUT.key(), "500");
         configuration.put(BLUEGREEN_DEPLOYMENT_DELETION_DELAY.key(), "0");
         configuration.put(BLUEGREEN_RECONCILIATION_RESCHEDULING_INTERVAL.key(), "100");
         configuration.put(BLUEGREEN_ABORT_GRACE_PERIOD.key(), "60000");
@@ -253,8 +253,8 @@ public class FlinkBlueGreenCutoverGateTest extends FlinkBlueGreenDeploymentContr
                         UpgradeMode.SAVEPOINT);
 
         Map<String, String> configuration = blueGreenDeployment.getSpec().getConfiguration();
-        configuration.put(BLUEGREEN_CUTOVER_WAIT_FOR_SOURCE_DRAIN.key(), "true");
-        configuration.put(BLUEGREEN_CUTOVER_DRAIN_TIMEOUT.key(), "60000");
+        configuration.put(BLUEGREEN_SOURCE_DRAIN_ENABLED.key(), "true");
+        configuration.put(BLUEGREEN_SOURCE_DRAIN_TIMEOUT.key(), "60000");
         configuration.put(BLUEGREEN_DEPLOYMENT_DELETION_DELAY.key(), "0");
         // a long reschedule interval keeps the checks inside the settle window
         configuration.put(BLUEGREEN_RECONCILIATION_RESCHEDULING_INTERVAL.key(), "5000");
@@ -303,8 +303,8 @@ public class FlinkBlueGreenCutoverGateTest extends FlinkBlueGreenDeploymentContr
                         UpgradeMode.SAVEPOINT);
 
         Map<String, String> configuration = blueGreenDeployment.getSpec().getConfiguration();
-        configuration.put(BLUEGREEN_CUTOVER_WAIT_FOR_SOURCE_DRAIN.key(), "true");
-        configuration.put(BLUEGREEN_CUTOVER_DRAIN_TIMEOUT.key(), "200");
+        configuration.put(BLUEGREEN_SOURCE_DRAIN_ENABLED.key(), "true");
+        configuration.put(BLUEGREEN_SOURCE_DRAIN_TIMEOUT.key(), "200");
         configuration.put(BLUEGREEN_DEPLOYMENT_DELETION_DELAY.key(), "0");
         configuration.put(BLUEGREEN_RECONCILIATION_RESCHEDULING_INTERVAL.key(), "100");
         configuration.put(BLUEGREEN_ABORT_GRACE_PERIOD.key(), "60000");
@@ -359,8 +359,8 @@ public class FlinkBlueGreenCutoverGateTest extends FlinkBlueGreenDeploymentContr
                         UpgradeMode.SAVEPOINT);
 
         Map<String, String> configuration = blueGreenDeployment.getSpec().getConfiguration();
-        configuration.put(BLUEGREEN_CUTOVER_WAIT_FOR_SOURCE_DRAIN.key(), "true");
-        configuration.put(BLUEGREEN_CUTOVER_DRAIN_TIMEOUT.key(), "1");
+        configuration.put(BLUEGREEN_SOURCE_DRAIN_ENABLED.key(), "true");
+        configuration.put(BLUEGREEN_SOURCE_DRAIN_TIMEOUT.key(), "1");
         configuration.put(BLUEGREEN_DEPLOYMENT_DELETION_DELAY.key(), "0");
         configuration.put(BLUEGREEN_RECONCILIATION_RESCHEDULING_INTERVAL.key(), "5000");
         configuration.put(BLUEGREEN_ABORT_GRACE_PERIOD.key(), "60000");
@@ -400,7 +400,7 @@ public class FlinkBlueGreenCutoverGateTest extends FlinkBlueGreenDeploymentContr
         rs.deployment
                 .getSpec()
                 .getConfiguration()
-                .put(BLUEGREEN_CUTOVER_DRAIN_TIMEOUT.key(), "600000");
+                .put(BLUEGREEN_SOURCE_DRAIN_TIMEOUT.key(), "600000");
         flinkService.setPendingRecordsUnreported();
 
         simulateChangeInSpec(rs.deployment, UUID.randomUUID().toString(), 0, null);
@@ -440,13 +440,13 @@ public class FlinkBlueGreenCutoverGateTest extends FlinkBlueGreenDeploymentContr
                         UpgradeMode.SAVEPOINT);
 
         Map<String, String> configuration = blueGreenDeployment.getSpec().getConfiguration();
-        configuration.put(BLUEGREEN_CUTOVER_WAIT_FOR_SOURCE_DRAIN.key(), "true");
+        configuration.put(BLUEGREEN_SOURCE_DRAIN_ENABLED.key(), "true");
         // already expired by the time the first verdict is taken, while the zero-length
         // confirmation window makes the same evaluation eligible for cutover - the abort
         // below therefore proves the deadline is checked first, not that the backlog was
         // simply unconfirmed
-        configuration.put(BLUEGREEN_CUTOVER_DRAIN_TIMEOUT.key(), "1");
-        configuration.put(BLUEGREEN_CUTOVER_DRAIN_CONFIRMATION_WINDOW.key(), "0");
+        configuration.put(BLUEGREEN_SOURCE_DRAIN_TIMEOUT.key(), "1");
+        configuration.put(BLUEGREEN_SOURCE_DRAIN_CONFIRMATION_WINDOW.key(), "0");
         configuration.put(BLUEGREEN_DEPLOYMENT_DELETION_DELAY.key(), "0");
         configuration.put(BLUEGREEN_RECONCILIATION_RESCHEDULING_INTERVAL.key(), "100");
         configuration.put(BLUEGREEN_ABORT_GRACE_PERIOD.key(), "60000");
@@ -502,8 +502,8 @@ public class FlinkBlueGreenCutoverGateTest extends FlinkBlueGreenDeploymentContr
                         UpgradeMode.SAVEPOINT);
 
         Map<String, String> configuration = blueGreenDeployment.getSpec().getConfiguration();
-        configuration.put(BLUEGREEN_CUTOVER_WAIT_FOR_SOURCE_DRAIN.key(), "true");
-        configuration.put(BLUEGREEN_CUTOVER_DRAIN_TIMEOUT.key(), "600000");
+        configuration.put(BLUEGREEN_SOURCE_DRAIN_ENABLED.key(), "true");
+        configuration.put(BLUEGREEN_SOURCE_DRAIN_TIMEOUT.key(), "600000");
         configuration.put(BLUEGREEN_DEPLOYMENT_DELETION_DELAY.key(), "0");
         configuration.put(BLUEGREEN_RECONCILIATION_RESCHEDULING_INTERVAL.key(), "100");
         configuration.put(BLUEGREEN_ABORT_GRACE_PERIOD.key(), "60000");
@@ -549,9 +549,9 @@ public class FlinkBlueGreenCutoverGateTest extends FlinkBlueGreenDeploymentContr
                         UpgradeMode.SAVEPOINT);
 
         Map<String, String> configuration = blueGreenDeployment.getSpec().getConfiguration();
-        configuration.put(BLUEGREEN_CUTOVER_WAIT_FOR_SOURCE_DRAIN.key(), "true");
-        configuration.put(BLUEGREEN_CUTOVER_DRAIN_TIMEOUT.key(), "600000");
-        configuration.put(BLUEGREEN_CUTOVER_DRAIN_CONFIRMATION_WINDOW.key(), "300");
+        configuration.put(BLUEGREEN_SOURCE_DRAIN_ENABLED.key(), "true");
+        configuration.put(BLUEGREEN_SOURCE_DRAIN_TIMEOUT.key(), "600000");
+        configuration.put(BLUEGREEN_SOURCE_DRAIN_CONFIRMATION_WINDOW.key(), "300");
         configuration.put(BLUEGREEN_DEPLOYMENT_DELETION_DELAY.key(), "0");
         configuration.put(BLUEGREEN_RECONCILIATION_RESCHEDULING_INTERVAL.key(), "100");
         configuration.put(BLUEGREEN_ABORT_GRACE_PERIOD.key(), "60000");
@@ -612,9 +612,9 @@ public class FlinkBlueGreenCutoverGateTest extends FlinkBlueGreenDeploymentContr
                         UpgradeMode.SAVEPOINT);
 
         Map<String, String> configuration = blueGreenDeployment.getSpec().getConfiguration();
-        configuration.put(BLUEGREEN_CUTOVER_WAIT_FOR_SOURCE_DRAIN.key(), "true");
-        configuration.put(BLUEGREEN_CUTOVER_DRAIN_TIMEOUT.key(), "600000");
-        configuration.put(BLUEGREEN_CUTOVER_DRAIN_CONFIRMATION_WINDOW.key(), "300");
+        configuration.put(BLUEGREEN_SOURCE_DRAIN_ENABLED.key(), "true");
+        configuration.put(BLUEGREEN_SOURCE_DRAIN_TIMEOUT.key(), "600000");
+        configuration.put(BLUEGREEN_SOURCE_DRAIN_CONFIRMATION_WINDOW.key(), "300");
         configuration.put(BLUEGREEN_DEPLOYMENT_DELETION_DELAY.key(), "0");
         configuration.put(BLUEGREEN_RECONCILIATION_RESCHEDULING_INTERVAL.key(), "100");
         configuration.put(BLUEGREEN_ABORT_GRACE_PERIOD.key(), "60000");
@@ -670,9 +670,9 @@ public class FlinkBlueGreenCutoverGateTest extends FlinkBlueGreenDeploymentContr
                         UpgradeMode.SAVEPOINT);
 
         Map<String, String> configuration = blueGreenDeployment.getSpec().getConfiguration();
-        configuration.put(BLUEGREEN_CUTOVER_WAIT_FOR_SOURCE_DRAIN.key(), "true");
-        configuration.put(BLUEGREEN_CUTOVER_DRAIN_TIMEOUT.key(), "600000");
-        configuration.put(BLUEGREEN_CUTOVER_DRAIN_CONFIRMATION_WINDOW.key(), "300");
+        configuration.put(BLUEGREEN_SOURCE_DRAIN_ENABLED.key(), "true");
+        configuration.put(BLUEGREEN_SOURCE_DRAIN_TIMEOUT.key(), "600000");
+        configuration.put(BLUEGREEN_SOURCE_DRAIN_CONFIRMATION_WINDOW.key(), "300");
         configuration.put(BLUEGREEN_DEPLOYMENT_DELETION_DELAY.key(), "0");
         configuration.put(BLUEGREEN_RECONCILIATION_RESCHEDULING_INTERVAL.key(), "100");
         configuration.put(BLUEGREEN_ABORT_GRACE_PERIOD.key(), "60000");
@@ -728,9 +728,9 @@ public class FlinkBlueGreenCutoverGateTest extends FlinkBlueGreenDeploymentContr
                         UpgradeMode.SAVEPOINT);
 
         Map<String, String> configuration = blueGreenDeployment.getSpec().getConfiguration();
-        configuration.put(BLUEGREEN_CUTOVER_WAIT_FOR_SOURCE_DRAIN.key(), "true");
-        configuration.put(BLUEGREEN_CUTOVER_DRAIN_TIMEOUT.key(), "600000");
-        configuration.put(BLUEGREEN_CUTOVER_DRAIN_CONFIRMATION_WINDOW.key(), "300");
+        configuration.put(BLUEGREEN_SOURCE_DRAIN_ENABLED.key(), "true");
+        configuration.put(BLUEGREEN_SOURCE_DRAIN_TIMEOUT.key(), "600000");
+        configuration.put(BLUEGREEN_SOURCE_DRAIN_CONFIRMATION_WINDOW.key(), "300");
         configuration.put(BLUEGREEN_DEPLOYMENT_DELETION_DELAY.key(), "0");
         configuration.put(BLUEGREEN_RECONCILIATION_RESCHEDULING_INTERVAL.key(), "100");
         configuration.put(BLUEGREEN_ABORT_GRACE_PERIOD.key(), "60000");
@@ -783,8 +783,8 @@ public class FlinkBlueGreenCutoverGateTest extends FlinkBlueGreenDeploymentContr
                         UpgradeMode.SAVEPOINT);
 
         Map<String, String> configuration = blueGreenDeployment.getSpec().getConfiguration();
-        configuration.put(BLUEGREEN_CUTOVER_WAIT_FOR_SOURCE_DRAIN.key(), "true");
-        configuration.put(BLUEGREEN_CUTOVER_DRAIN_TIMEOUT.key(), "60000");
+        configuration.put(BLUEGREEN_SOURCE_DRAIN_ENABLED.key(), "true");
+        configuration.put(BLUEGREEN_SOURCE_DRAIN_TIMEOUT.key(), "60000");
         configuration.put(BLUEGREEN_DEPLOYMENT_DELETION_DELAY.key(), "0");
         // a long reschedule interval makes the settle window observable in the test
         configuration.put(BLUEGREEN_RECONCILIATION_RESCHEDULING_INTERVAL.key(), "5000");
@@ -828,11 +828,11 @@ public class FlinkBlueGreenCutoverGateTest extends FlinkBlueGreenDeploymentContr
                         UpgradeMode.SAVEPOINT);
 
         Map<String, String> configuration = blueGreenDeployment.getSpec().getConfiguration();
-        configuration.put(BLUEGREEN_CUTOVER_WAIT_FOR_SOURCE_DRAIN.key(), "true");
+        configuration.put(BLUEGREEN_SOURCE_DRAIN_ENABLED.key(), "true");
         // the delay alone outlasts the drain timeout: anchored at readiness, the deadline
         // would already be expired at the gate's first evaluation
-        configuration.put(BLUEGREEN_CUTOVER_DRAIN_TIMEOUT.key(), "500");
-        configuration.put(BLUEGREEN_CUTOVER_DRAIN_CONFIRMATION_WINDOW.key(), "300");
+        configuration.put(BLUEGREEN_SOURCE_DRAIN_TIMEOUT.key(), "500");
+        configuration.put(BLUEGREEN_SOURCE_DRAIN_CONFIRMATION_WINDOW.key(), "300");
         configuration.put(BLUEGREEN_DEPLOYMENT_DELETION_DELAY.key(), "2000");
         configuration.put(BLUEGREEN_RECONCILIATION_RESCHEDULING_INTERVAL.key(), "100");
         configuration.put(BLUEGREEN_ABORT_GRACE_PERIOD.key(), "60000");
@@ -889,9 +889,9 @@ public class FlinkBlueGreenCutoverGateTest extends FlinkBlueGreenDeploymentContr
                         UpgradeMode.SAVEPOINT);
 
         Map<String, String> configuration = blueGreenDeployment.getSpec().getConfiguration();
-        configuration.put(BLUEGREEN_CUTOVER_WAIT_FOR_SOURCE_DRAIN.key(), "true");
-        configuration.put(BLUEGREEN_CUTOVER_DRAIN_TIMEOUT.key(), "600000");
-        configuration.put(BLUEGREEN_CUTOVER_DRAIN_CONFIRMATION_WINDOW.key(), "300");
+        configuration.put(BLUEGREEN_SOURCE_DRAIN_ENABLED.key(), "true");
+        configuration.put(BLUEGREEN_SOURCE_DRAIN_TIMEOUT.key(), "600000");
+        configuration.put(BLUEGREEN_SOURCE_DRAIN_CONFIRMATION_WINDOW.key(), "300");
         configuration.put(BLUEGREEN_DEPLOYMENT_DELETION_DELAY.key(), "0");
         configuration.put(BLUEGREEN_RECONCILIATION_RESCHEDULING_INTERVAL.key(), "100");
         // a short grace period, so the phase-one deadline is long expired during the hold
@@ -964,9 +964,9 @@ public class FlinkBlueGreenCutoverGateTest extends FlinkBlueGreenDeploymentContr
                         UpgradeMode.SAVEPOINT);
 
         Map<String, String> configuration = blueGreenDeployment.getSpec().getConfiguration();
-        configuration.put(BLUEGREEN_CUTOVER_WAIT_FOR_SOURCE_DRAIN.key(), "true");
-        configuration.put(BLUEGREEN_CUTOVER_DRAIN_TIMEOUT.key(), "2000");
-        configuration.put(BLUEGREEN_CUTOVER_DRAIN_CONFIRMATION_WINDOW.key(), "300");
+        configuration.put(BLUEGREEN_SOURCE_DRAIN_ENABLED.key(), "true");
+        configuration.put(BLUEGREEN_SOURCE_DRAIN_TIMEOUT.key(), "2000");
+        configuration.put(BLUEGREEN_SOURCE_DRAIN_CONFIRMATION_WINDOW.key(), "300");
         configuration.put(BLUEGREEN_DEPLOYMENT_DELETION_DELAY.key(), "0");
         configuration.put(BLUEGREEN_RECONCILIATION_RESCHEDULING_INTERVAL.key(), "100");
         configuration.put(BLUEGREEN_ABORT_GRACE_PERIOD.key(), "1000");
@@ -1070,9 +1070,9 @@ public class FlinkBlueGreenCutoverGateTest extends FlinkBlueGreenDeploymentContr
                         UpgradeMode.SAVEPOINT);
 
         Map<String, String> configuration = blueGreenDeployment.getSpec().getConfiguration();
-        configuration.put(BLUEGREEN_CUTOVER_WAIT_FOR_SOURCE_DRAIN.key(), "true");
-        configuration.put(BLUEGREEN_CUTOVER_DRAIN_TIMEOUT.key(), "2000");
-        configuration.put(BLUEGREEN_CUTOVER_DRAIN_CONFIRMATION_WINDOW.key(), "300");
+        configuration.put(BLUEGREEN_SOURCE_DRAIN_ENABLED.key(), "true");
+        configuration.put(BLUEGREEN_SOURCE_DRAIN_TIMEOUT.key(), "2000");
+        configuration.put(BLUEGREEN_SOURCE_DRAIN_CONFIRMATION_WINDOW.key(), "300");
         configuration.put(BLUEGREEN_DEPLOYMENT_DELETION_DELAY.key(), "0");
         configuration.put(BLUEGREEN_RECONCILIATION_RESCHEDULING_INTERVAL.key(), "100");
         configuration.put(BLUEGREEN_ABORT_GRACE_PERIOD.key(), "60000");
@@ -1143,9 +1143,9 @@ public class FlinkBlueGreenCutoverGateTest extends FlinkBlueGreenDeploymentContr
                         UpgradeMode.SAVEPOINT);
 
         Map<String, String> configuration = blueGreenDeployment.getSpec().getConfiguration();
-        configuration.put(BLUEGREEN_CUTOVER_WAIT_FOR_SOURCE_DRAIN.key(), "true");
-        configuration.put(BLUEGREEN_CUTOVER_DRAIN_TIMEOUT.key(), "600000");
-        configuration.put(BLUEGREEN_CUTOVER_DRAIN_CONFIRMATION_WINDOW.key(), "1000");
+        configuration.put(BLUEGREEN_SOURCE_DRAIN_ENABLED.key(), "true");
+        configuration.put(BLUEGREEN_SOURCE_DRAIN_TIMEOUT.key(), "600000");
+        configuration.put(BLUEGREEN_SOURCE_DRAIN_CONFIRMATION_WINDOW.key(), "1000");
         configuration.put(BLUEGREEN_DEPLOYMENT_DELETION_DELAY.key(), "0");
         configuration.put(BLUEGREEN_RECONCILIATION_RESCHEDULING_INTERVAL.key(), "100");
         configuration.put(BLUEGREEN_ABORT_GRACE_PERIOD.key(), "60000");
@@ -1192,9 +1192,9 @@ public class FlinkBlueGreenCutoverGateTest extends FlinkBlueGreenDeploymentContr
                         UpgradeMode.SAVEPOINT);
 
         Map<String, String> configuration = blueGreenDeployment.getSpec().getConfiguration();
-        configuration.put(BLUEGREEN_CUTOVER_WAIT_FOR_SOURCE_DRAIN.key(), "true");
-        configuration.put(BLUEGREEN_CUTOVER_DRAIN_TIMEOUT.key(), "600000");
-        configuration.put(BLUEGREEN_CUTOVER_DRAIN_CONFIRMATION_WINDOW.key(), "1000");
+        configuration.put(BLUEGREEN_SOURCE_DRAIN_ENABLED.key(), "true");
+        configuration.put(BLUEGREEN_SOURCE_DRAIN_TIMEOUT.key(), "600000");
+        configuration.put(BLUEGREEN_SOURCE_DRAIN_CONFIRMATION_WINDOW.key(), "1000");
         configuration.put(BLUEGREEN_DEPLOYMENT_DELETION_DELAY.key(), "0");
         configuration.put(BLUEGREEN_RECONCILIATION_RESCHEDULING_INTERVAL.key(), "100");
         configuration.put(BLUEGREEN_ABORT_GRACE_PERIOD.key(), "60000");
@@ -1239,9 +1239,9 @@ public class FlinkBlueGreenCutoverGateTest extends FlinkBlueGreenDeploymentContr
                         UpgradeMode.SAVEPOINT);
 
         Map<String, String> configuration = blueGreenDeployment.getSpec().getConfiguration();
-        configuration.put(BLUEGREEN_CUTOVER_WAIT_FOR_SOURCE_DRAIN.key(), "true");
-        configuration.put(BLUEGREEN_CUTOVER_DRAIN_TIMEOUT.key(), "600000");
-        configuration.put(BLUEGREEN_CUTOVER_DRAIN_CONFIRMATION_WINDOW.key(), "1000");
+        configuration.put(BLUEGREEN_SOURCE_DRAIN_ENABLED.key(), "true");
+        configuration.put(BLUEGREEN_SOURCE_DRAIN_TIMEOUT.key(), "600000");
+        configuration.put(BLUEGREEN_SOURCE_DRAIN_CONFIRMATION_WINDOW.key(), "1000");
         configuration.put(BLUEGREEN_DEPLOYMENT_DELETION_DELAY.key(), "0");
         configuration.put(BLUEGREEN_RECONCILIATION_RESCHEDULING_INTERVAL.key(), "100");
         configuration.put(BLUEGREEN_ABORT_GRACE_PERIOD.key(), "60000");
@@ -1304,8 +1304,8 @@ public class FlinkBlueGreenCutoverGateTest extends FlinkBlueGreenDeploymentContr
                         UpgradeMode.SAVEPOINT);
 
         Map<String, String> configuration = blueGreenDeployment.getSpec().getConfiguration();
-        configuration.put(BLUEGREEN_CUTOVER_WAIT_FOR_SOURCE_DRAIN.key(), "true");
-        configuration.put(BLUEGREEN_CUTOVER_DRAIN_TIMEOUT.key(), "1");
+        configuration.put(BLUEGREEN_SOURCE_DRAIN_ENABLED.key(), "true");
+        configuration.put(BLUEGREEN_SOURCE_DRAIN_TIMEOUT.key(), "1");
         configuration.put(BLUEGREEN_DEPLOYMENT_DELETION_DELAY.key(), "0");
         configuration.put(BLUEGREEN_RECONCILIATION_RESCHEDULING_INTERVAL.key(), "100");
         configuration.put(BLUEGREEN_ABORT_GRACE_PERIOD.key(), "60000");

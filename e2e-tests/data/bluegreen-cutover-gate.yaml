@@ -23,9 +23,9 @@ metadata:
 spec:
   configuration:
     kubernetes.operator.bluegreen.deployment-deletion.delay: "2s"
-    kubernetes.operator.bluegreen.cutover.wait-for-source-drain: "true"
-    kubernetes.operator.bluegreen.cutover.drain-confirmation-window: "5s"
-    kubernetes.operator.bluegreen.cutover.drain-timeout: "60s"
+    kubernetes.operator.bluegreen.source-drain.enabled: "true"
+    kubernetes.operator.bluegreen.source-drain.confirmation-window: "5s"
+    kubernetes.operator.bluegreen.source-drain.timeout: "60s"
   template:
     spec:
       image: flink:1.20

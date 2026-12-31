@@ -922,8 +922,8 @@ public class KubernetesOperatorConfigOptions {
                             "Configurable delay before deleting a deployment after being marked done.");
 
     @Documentation.Section(SECTION_BLUEGREEN)
-    public static final ConfigOption<Boolean> BLUEGREEN_CUTOVER_WAIT_FOR_SOURCE_DRAIN =
-            operatorConfig("bluegreen.cutover.wait-for-source-drain")
+    public static final ConfigOption<Boolean> BLUEGREEN_SOURCE_DRAIN_ENABLED =
+            operatorConfig("bluegreen.source-drain.enabled")
                     .booleanType()
                     .defaultValue(false)
                     .withDescription(
@@ -932,31 +932,31 @@ public class KubernetesOperatorConfigOptions {
                                     + " soon as the new deployment is ready. A deployment restored from a savepoint is"
                                     + " ready while it still replays the records that arrived since that savepoint, so"
                                     + " its output is behind until it has caught up. Both deployments emit while the"
-                                    + " cutover is held, so the sinks should tolerate duplicates. A source that reports"
+                                    + " previous one is kept, so the sinks should tolerate duplicates. A source that reports"
                                     + " no pendingRecords counts as drained only if it has emitted nothing for the"
                                     + " confirmation window (sourceIdleTime); a job with a source that reports neither"
                                     + " never confirms as drained and the transition is aborted once"
-                                    + " bluegreen.cutover.drain-timeout expires.");
+                                    + " bluegreen.source-drain.timeout expires.");
 
     @Documentation.Section(SECTION_BLUEGREEN)
-    public static final ConfigOption<Duration> BLUEGREEN_CUTOVER_DRAIN_TIMEOUT =
-            operatorConfig("bluegreen.cutover.drain-timeout")
+    public static final ConfigOption<Duration> BLUEGREEN_SOURCE_DRAIN_TIMEOUT =
+            operatorConfig("bluegreen.source-drain.timeout")
                     .durationType()
                     .defaultValue(Duration.ofMinutes(30))
                     .withDescription(
                             "The max time to wait for the new deployment to drain its source backlog when"
-                                    + " bluegreen.cutover.wait-for-source-drain is enabled, measured from the moment"
+                                    + " bluegreen.source-drain.enabled is set, measured from the moment"
                                     + " the new deployment became ready. If exceeded, the transition is aborted: the"
                                     + " new deployment is suspended and the previous one remains active.");
 
     @Documentation.Section(SECTION_BLUEGREEN)
-    public static final ConfigOption<Duration> BLUEGREEN_CUTOVER_DRAIN_CONFIRMATION_WINDOW =
-            operatorConfig("bluegreen.cutover.drain-confirmation-window")
+    public static final ConfigOption<Duration> BLUEGREEN_SOURCE_DRAIN_CONFIRMATION_WINDOW =
+            operatorConfig("bluegreen.source-drain.confirmation-window")
                     .durationType()
                     .defaultValue(Duration.ofSeconds(30))
                     .withDescription(
-                            "How long the new deployment's backlog must be read as continuously empty before the"
-                                    + " cutover proceeds when bluegreen.cutover.wait-for-source-drain is enabled. The"
+                            "How long the new deployment's backlog must be read as continuously empty before it"
+                                    + " counts as drained when bluegreen.source-drain.enabled is set. The"
                                     + " window is measured from the first zero reading of the current incarnation of"
                                     + " the job - never from wall time alone: a single reading is not evidence, since"
                                     + " sources initialise pendingRecords lazily and a restart wipes the gauge. The"

@@ -17,12 +17,12 @@
 # limitations under the License.
 ################################################################################
 
-# This script tests the Blue/Green cutover gate (bluegreen.cutover.wait-for-source-drain) with a
+# This script tests the Blue/Green cutover gate (bluegreen.source-drain.enabled) with a
 # job whose source does not report the pendingRecords metric:
 # - Create a FlinkBlueGreenDeployment, which starts the "Blue" FlinkDeployment
 # - Trigger a transition, which creates the "Green" FlinkDeployment
 # - Green becomes ready, but its backlog is unknown, so the gate holds the cutover: Blue must stay
-# - Once bluegreen.cutover.drain-timeout expires the transition is aborted: Green is suspended,
+# - Once bluegreen.source-drain.timeout expires the transition is aborted: Green is suspended,
 #   Blue keeps serving and the resource reports FAILING
 
 SCRIPT_DIR=$(dirname "$(readlink -f "$0")")
@@ -52,14 +52,14 @@ kubectl patch flinkbgdep ${BG_CLUSTER_ID} --type merge --patch '{"spec":{"templa
 
 # Green becomes ready, and without the gate Blue would be deleted 2 seconds later.
 wait_for_status $GREEN_APPLICATION_IDENTIFIER '.status.lifecycleState' STABLE ${TIMEOUT} || exit 1
-wait_for_event FlinkBlueGreenDeployment $BG_CLUSTER_ID '.reason == "CutoverHeld"' ${TIMEOUT} || exit 1
+wait_for_event FlinkBlueGreenDeployment $BG_CLUSTER_ID '.reason == "SourceDrainWaiting"' ${TIMEOUT} || exit 1
 
 # While the gate holds, both deployments exist and the transition is still in progress.
 wait_for_status $APPLICATION_IDENTIFIER '.status.blueGreenState' TRANSITIONING_TO_GREEN 5 || exit 1
 wait_for_status $BLUE_APPLICATION_IDENTIFIER '.status.jobStatus.state' RUNNING 5 || exit 1
 
 # The drain timeout expires: the transition is aborted and Blue keeps serving.
-wait_for_event FlinkBlueGreenDeployment $BG_CLUSTER_ID '.reason == "CutoverAborted"' ${TIMEOUT} || exit 1
+wait_for_event FlinkBlueGreenDeployment $BG_CLUSTER_ID '.reason == "SourceDrainTimedOut"' ${TIMEOUT} || exit 1
 wait_for_status $APPLICATION_IDENTIFIER '.status.blueGreenState' ACTIVE_BLUE ${TIMEOUT} || exit 1
 wait_for_status $APPLICATION_IDENTIFIER '.status.jobStatus.state' FAILING ${TIMEOUT} || exit 1
 wait_for_status $GREEN_APPLICATION_IDENTIFIER '.spec.job.state' suspended ${TIMEOUT} || exit 1

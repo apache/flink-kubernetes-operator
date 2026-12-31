@@ -64,9 +64,9 @@ import static org.apache.flink.kubernetes.operator.controller.bluegreen.BlueGree
 import static org.apache.flink.kubernetes.operator.controller.bluegreen.BlueGreenKubernetesService.isFlinkDeploymentReady;
 import static org.apache.flink.kubernetes.operator.controller.bluegreen.BlueGreenKubernetesService.suspendFlinkDeployment;
 import static org.apache.flink.kubernetes.operator.utils.bluegreen.BlueGreenUtils.fetchSavepointInfo;
-import static org.apache.flink.kubernetes.operator.utils.bluegreen.BlueGreenUtils.getCutoverDrainConfirmationWindow;
-import static org.apache.flink.kubernetes.operator.utils.bluegreen.BlueGreenUtils.getCutoverDrainTimeout;
 import static org.apache.flink.kubernetes.operator.utils.bluegreen.BlueGreenUtils.getReconciliationReschedInterval;
+import static org.apache.flink.kubernetes.operator.utils.bluegreen.BlueGreenUtils.getSourceDrainConfirmationWindow;
+import static org.apache.flink.kubernetes.operator.utils.bluegreen.BlueGreenUtils.getSourceDrainTimeout;
 import static org.apache.flink.kubernetes.operator.utils.bluegreen.BlueGreenUtils.getSpecDiff;
 import static org.apache.flink.kubernetes.operator.utils.bluegreen.BlueGreenUtils.instantStrToMillis;
 import static org.apache.flink.kubernetes.operator.utils.bluegreen.BlueGreenUtils.isSavepointRequired;
@@ -740,7 +740,7 @@ public class BlueGreenDeploymentService {
         // reading, silence, a restart or a change in who reports restarts the window. A job whose
         // sources never report holds until the drain timeout aborts the transition: FLIP-33 marks
         // the metric optional, so silence is a normal state and never evidence of a drain.
-        long confirmationWindow = getCutoverDrainConfirmationWindow(context);
+        long confirmationWindow = getSourceDrainConfirmationWindow(context);
         String confirmationKey = confirmationKey(context);
         long zeroConfirmedFor = 0;
 
@@ -875,7 +875,7 @@ public class BlueGreenDeploymentService {
                                     : notDrainedReason,
                             currentDeployment.getMetadata().getName());
             LOG.error(aborted);
-            emitCutoverEvent(context, EventRecorder.Type.Warning, "CutoverAborted", aborted);
+            emitCutoverEvent(context, EventRecorder.Type.Warning, "SourceDrainTimedOut", aborted);
             return abortDeployment(context, nextDeployment, nextState, nextDeploymentName);
         }
 
@@ -891,7 +891,7 @@ public class BlueGreenDeploymentService {
                             backlog.getRunningSources(),
                             idleSilentSources,
                             heldFor / 1000);
-            emitCutoverEvent(context, EventRecorder.Type.Normal, "CutoverDrained", drained);
+            emitCutoverEvent(context, EventRecorder.Type.Normal, "SourceDrainCompleted", drained);
             return deleteDeployment(currentDeployment, context, nextState);
         }
 
@@ -903,7 +903,7 @@ public class BlueGreenDeploymentService {
                         notDrainedReason,
                         currentDeployment.getMetadata().getName(),
                         (clock.millis() - deploymentReadyTimestamp) / 1000);
-        emitCutoverEvent(context, EventRecorder.Type.Normal, "CutoverHeld", held);
+        emitCutoverEvent(context, EventRecorder.Type.Normal, "SourceDrainWaiting", held);
 
         return UpdateControl.<FlinkBlueGreenDeployment>noUpdate().rescheduleAfter(reschedInterval);
     }
@@ -1022,7 +1022,7 @@ public class BlueGreenDeploymentService {
     private long drainDeadline(BlueGreenContext context, long deploymentReadyTimestamp) {
         return deploymentReadyTimestamp
                 + BlueGreenUtils.getDeploymentDeletionDelay(context)
-                + getCutoverDrainTimeout(context);
+                + getSourceDrainTimeout(context);
     }
 
     private UpdateControl<FlinkBlueGreenDeployment> retryDeployment(
