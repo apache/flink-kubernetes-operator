@@ -469,6 +469,18 @@ public class BlueGreenDeploymentService {
         TransitionState transitionState =
                 determineTransitionState(context, currentBlueGreenDeploymentType);
 
+        // Past its deletion deadline the previous deployment is retired, so there is nothing left
+        // to roll back to. If it is already gone or being deleted, an earlier reconciliation
+        // deleted it without storing the finalized status (for example because the operator
+        // restarted): finalize forward instead of letting a not-ready new deployment abort.
+        if (isGoneOrTerminating(transitionState.currentDeployment)
+                && isPastDeletionDeadline(context)) {
+            LOG.info(
+                    "Previous deployment of '{}' is already deleted, finalizing the transition",
+                    context.getDeploymentName());
+            return finalizeBlueGreenDeployment(context, transitionState.nextState);
+        }
+
         if (isChildSuspended(transitionState.nextDeployment)) {
             if (transitionState.nextDeployment.getStatus().getLifecycleState()
                     == ResourceLifecycleState.SUSPENDED) {
@@ -489,6 +501,18 @@ public class BlueGreenDeploymentService {
             return shouldWeAbort(
                     context, transitionState.nextDeployment, transitionState.nextState);
         }
+    }
+
+    private static boolean isGoneOrTerminating(FlinkDeployment deployment) {
+        return deployment == null || deployment.getMetadata().getDeletionTimestamp() != null;
+    }
+
+    private static boolean isPastDeletionDeadline(BlueGreenContext context) {
+        long deploymentReadyTimestamp =
+                instantStrToMillis(context.getDeploymentStatus().getDeploymentReadyTimestamp());
+        return deploymentReadyTimestamp != 0
+                && deploymentReadyTimestamp + BlueGreenUtils.getDeploymentDeletionDelay(context)
+                        < System.currentTimeMillis();
     }
 
     private UpdateControl<FlinkBlueGreenDeployment> finalizeSuspendedDeployment(

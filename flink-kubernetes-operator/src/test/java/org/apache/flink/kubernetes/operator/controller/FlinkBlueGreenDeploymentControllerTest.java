@@ -756,6 +756,74 @@ public class FlinkBlueGreenDeploymentControllerTest {
                 "Must remain ACTIVE_GREEN; must not roll back after cutover");
     }
 
+    /**
+     * Regression test for FLINK-41973: Blue was deleted, but the finalized status was never stored
+     * (for example because the operator restarted in between). The next reconciliation must
+     * finalize forward even if Green is briefly not ready.
+     */
+    @ParameterizedTest
+    @MethodSource("org.apache.flink.kubernetes.operator.TestUtils#flinkVersions")
+    public void verifyTransitionFinalizesForwardWhenBlueDeletedBeforeFinalizeIsStored(
+            FlinkVersion flinkVersion) throws Exception {
+        var blueGreenDeployment =
+                buildSessionCluster(
+                        TEST_DEPLOYMENT_NAME,
+                        TEST_NAMESPACE,
+                        flinkVersion,
+                        null,
+                        UpgradeMode.STATELESS);
+        // Tiny abort grace so the abort deadline has expired by the time Blue is gone.
+        var configuration = blueGreenDeployment.getSpec().getConfiguration();
+        configuration.put(BLUEGREEN_ABORT_GRACE_PERIOD.key(), "1");
+        configuration.put(BLUEGREEN_DEPLOYMENT_DELETION_DELAY.key(), "0");
+
+        blueGreenDeployment
+                .getSpec()
+                .setIngress(
+                        IngressSpec.builder()
+                                .template("{{name}}.{{namespace}}.example.com")
+                                .className("nginx")
+                                .build());
+
+        var rs = executeBasicDeployment(flinkVersion, blueGreenDeployment, false, null);
+
+        simulateChangeInSpec(rs.deployment, UUID.randomUUID().toString(), 0, null);
+        rs = reconcile(rs.deployment);
+        assertEquals(
+                FlinkBlueGreenDeploymentState.TRANSITIONING_TO_GREEN,
+                rs.reconciledStatus.getBlueGreenState());
+
+        // Green becomes ready: the parent records the ready timestamp and is still transitioning.
+        // This is the last parent status stored before the operator goes away.
+        simulateSuccessfulJobStart(getFlinkDeploymentByName(GREEN_CLUSTER_ID));
+        rs = reconcile(rs.deployment);
+        assertEquals(
+                FlinkBlueGreenDeploymentState.TRANSITIONING_TO_GREEN,
+                rs.reconciledStatus.getBlueGreenState());
+        assertTrue(instantStrToMillis(rs.reconciledStatus.getDeploymentReadyTimestamp()) > 0);
+
+        // The delete of Blue was accepted, but the ACTIVE_GREEN status was never stored.
+        kubernetesClient.resource(getFlinkDeploymentByName(BLUE_CLUSTER_ID)).delete();
+        assertEquals(1, getFlinkDeployments().size());
+
+        // When the operator recovers, Green is briefly not ready (for example a JobManager
+        // restart), and the abort deadline has long expired.
+        simulateJobFailure(getFlinkDeploymentByName(GREEN_CLUSTER_ID));
+        rs = reconcile(rs.deployment);
+
+        assertEquals(
+                FlinkBlueGreenDeploymentState.ACTIVE_GREEN,
+                rs.reconciledStatus.getBlueGreenState(),
+                "With Blue gone there is nothing to roll back to: the transition must finalize");
+        assertEquals(1, getFlinkDeployments().size(), "Green must still exist");
+        assertNotEquals(
+                JobState.SUSPENDED,
+                getFlinkDeploymentByName(GREEN_CLUSTER_ID).getSpec().getJob().getState(),
+                "Green must not be suspended");
+        assertEquals(0, instantStrToMillis(rs.reconciledStatus.getAbortTimestamp()));
+        assertIngressPointsToService(GREEN_CLUSTER_ID + REST_SVC_NAME_SUFFIX);
+    }
+
     /** Regression test: an aborted transition must reset the delete-Blue deletion delay. */
     @ParameterizedTest
     @MethodSource("org.apache.flink.kubernetes.operator.TestUtils#flinkVersions")
